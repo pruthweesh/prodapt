@@ -16,3 +16,6 @@ dist/
 chroma_db/
 uploads/
 *.log
+
+# LLM response cache (LLM_CACHE=1)
+.llm_cache/
