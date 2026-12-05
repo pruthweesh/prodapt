@@ -378,13 +378,22 @@ def run_risk_simulator(
 
     # 7. Data uncertainty risk when upstream outputs or KB evidence are missing
     if missing_upstream or not evidence.all_chunks:
+        mitigation_msg = (
+            "Run missing upstream agents and ingest verified regional/regulatory KB documents."
+            if missing_upstream
+            else f"Validate external web findings with local partners and {reg_ctx.primary_authority} counsel in {display_location}, or upload primary KB-A/KB-B files."
+        )
         _add_risk(
             category=RiskCategory.DATA_UNCERTAINTY,
-            description="Incomplete upstream agent outputs or sparse KB evidence increases decision uncertainty.",
-            triggers=missing_upstream[:4] + (["No KB-A/KB-B risk evidence retrieved"] if not evidence.all_chunks else []),
+            description=(
+                "Incomplete upstream agent outputs or sparse KB evidence increases decision uncertainty."
+                if missing_upstream
+                else f"No internal KB-A/KB-B files uploaded for {display_location}; assessment relies on upstream deterministic checks and external web sources."
+            ),
+            triggers=missing_upstream[:4] + ([f"No internal KB-A/KB-B documents uploaded for {display_location}"] if not evidence.all_chunks else []),
             likelihood=OrdinalLevel.MEDIUM,
             impact=OrdinalLevel.MEDIUM,
-            mitigation="Run upstream agents and ingest verified regional/regulatory KB documents.",
+            mitigation=mitigation_msg,
             owner="Product Manager",
             prov=FieldProvenance.UNKNOWN,
             r_conf=EvidenceConfidence.LOW,

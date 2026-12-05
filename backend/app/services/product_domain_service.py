@@ -266,7 +266,7 @@ def _make_domain_rules() -> Dict[str, DomainRuleSet]:
                     disposition=DISPOSITION_NOT_RECOMMENDED,
                     priority="LOW",
                     why_fit="Neighborhood kirana/general grocery stores and 10-minute quick-commerce apps cannot stock, display, or deliver bulky furniture safely.",
-                    what_to_do="Avoid general FMCG retail/kirana and ultra-fast grocery channels; invest exclusively in furniture showrooms, home-living retail, D2C assembly delivery, or B2B trade.",
+                    what_to_do="Skip mass convenience shops and quick-delivery apps; invest exclusively in furniture showrooms, home-living retail, D2C assembly delivery, or B2B trade.",
                     product_relevance="Physical dimensions, weight, assembly needs, and consultative buying do not match general convenience retail.",
                     implementation_steps=(
                         "Exclude convenience retail distributors from channel outreach plans.",
@@ -1626,11 +1626,18 @@ def build_strategy_b_adaptation_proposal(
             "Customer acquisition & regional onboarding support cost",
         ]
 
-    price_note = (
-        f"Baseline reference price provided ({currency} {selling_price:,.2f}); no target-market selling price can be guaranteed until landed import/tax costs and verified {target_country} comparables are added."
-        if selling_price is not None
-        else f"Selling price and unit production cost were not supplied; calculate landed unit cost across {len(cost_components)} cost components in {local_curr} before setting target MRPs."
-    )
+    if domain.domain_key == "software_and_digital":
+        price_note = (
+            f"Baseline reference subscription price provided ({currency} {selling_price:,.2f}); calibrate regional pricing tiers in {local_curr} only after validating payment-gateway, localization, and tax overhead in {target_country}."
+            if selling_price is not None
+            else f"Subscription pricing and localization cost figures were not supplied; estimate localization, local payment gateway, and tax/privacy compliance overhead across {len(cost_components)} components in {local_curr} before setting tier pricing."
+        )
+    else:
+        price_note = (
+            f"Baseline reference price provided ({currency} {selling_price:,.2f}); no target-market selling price can be guaranteed until landed import/tax costs and verified {target_country} comparables are added."
+            if selling_price is not None
+            else f"Selling price and unit production cost were not supplied; calculate landed unit cost across {len(cost_components)} cost components in {local_curr} before setting target MRPs."
+        )
 
     retain_original = (
         f"Retain the original '{product_name}' ({mat_summary}) as the authentic {origin_lbl} flagship offering where cultural/quality collectors or niche buyers value original provenance."
@@ -1676,7 +1683,7 @@ def build_strategy_b_adaptation_proposal(
         product_concept = (
             f"Keep authentic '{product_name}' recipe intact for diaspora and specialty culinary buyers in {display_location}, while optionally pilot-testing a small-pack format or milder aroma/roast variant only if local tasting feedback shows heat/intensity friction."
         )
-        design_direction = f"Maintain core formulation safety without inventing unverified ingredient percentages; add local-language {reg_ctx.labeling_focus}."
+        design_direction = f"Maintain core formulation safety without inventing unverified ingredient percentages; ensure {reg_ctx.labeling_focus}."
         material_options = [
             f"Retain original {origin_lbl} ingredients ({mat_summary}); confirm every additive/spice passes {reg_ctx.primary_authority} import residue/additive lists.",
         ]

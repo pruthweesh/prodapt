@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from ...models.product import Product
 from ...schemas.common import Assumption, Confidence
 from ...schemas.knowledge_retrieval import CitationRead
 from ...services.evidence_assessment_service import EvidenceConfidence
+from ...services.geography_service import get_country_regulatory_context
 from ...services.knowledge_retrieval_service import RetrievedChunk
 from ..base import (
     AgentExecutionMeta,
@@ -232,6 +234,35 @@ def _extract_product_summary(db: Session, payload: LocationRecommenderInput) -> 
         "dietary_characteristics": payload.dietary_characteristics,
         "price_band": payload.price_band,
     }
+
+
+def _clean_ext_claim(text: str, limit: int = 160) -> str:
+    """Strip markdown heading/bullet noise from retrieved search snippets cleanly."""
+    cleaned = re.sub(r"[#*_`]+", " ", str(text or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:limit]
+
+
+def _extract_ext_insights(ext_src_list: List[dict], cand_country: str, domain_label: str, supply_focus: str, risk_focus: str) -> tuple[List[str], List[str], List[str]]:
+    """Build clean grounded supporting findings, cultural notes, and regulatory notes from external sources."""
+    reg_ctx = get_country_regulatory_context(cand_country, domain_label)
+    findings = [
+        f"{_clean_ext_claim(s.get('title') or 'Web source', 90)} ({s.get('url') or ''}): {_clean_ext_claim(s.get('relevant_claim') or '', 150)}"
+        for s in ext_src_list[:3]
+        if isinstance(s, dict)
+    ]
+    cultural_notes = [
+        f"Preserve product provenance while adapting packaging, sizing context, and buyer messaging to {cand_country} expectations."
+    ]
+    if ext_src_list:
+        first_claim = _clean_ext_claim(ext_src_list[0].get("relevant_claim") or "", 130)
+        if first_claim:
+            cultural_notes.append(f"Market context signal ({ext_src_list[0].get('publisher') or 'web'}): {first_claim}")
+    regulatory_notes = [
+        f"Confirm {reg_ctx.primary_authority} requirements before launch: {reg_ctx.framework_summary}.",
+        f"Verify labeling and statutory disclosures: {reg_ctx.labeling_focus}.",
+    ]
+    return findings, cultural_notes, regulatory_notes
 
 
 def run_location_recommender(
@@ -492,11 +523,13 @@ def run_location_recommender(
                 )
                 suggested_cities = _APPROVED_STATE_CITIES.get(scored.location) or COUNTRY_DEFAULT_CITIES.get(cand_country, [])
                 ext_src_list = list((ext_meta or {}).get("sources") or [])
-                ext_findings = [
-                    f"{s.get('title') or 'Web source'} ({s.get('url') or ''}): {(s.get('relevant_claim') or '')[:160]}"
-                    for s in ext_src_list[:3]
-                    if isinstance(s, dict)
-                ]
+                ext_findings, fallback_cultural, fallback_regulatory = _extract_ext_insights(
+                    ext_src_list,
+                    cand_country=cand_country,
+                    domain_label=domain_spec.domain_label,
+                    supply_focus=cat_profile.supply_chain_focus,
+                    risk_focus=cat_profile.risk_focus,
+                )
                 if llm_syn is not None:
                     any_llm_used = True
                     sel_type, is_mand = _sel_meta(scored.location)
@@ -513,8 +546,8 @@ def run_location_recommender(
                             why_selected=llm_syn.why_selected,
                             matching_attributes=llm_syn.matching_attributes,
                             supporting_findings=llm_syn.supporting_findings or ext_findings,
-                            cultural_considerations=llm_syn.cultural_considerations,
-                            regulatory_considerations=llm_syn.regulatory_considerations,
+                            cultural_considerations=llm_syn.cultural_considerations or fallback_cultural,
+                            regulatory_considerations=llm_syn.regulatory_considerations or fallback_regulatory,
                             product_adaptation_suggestions=llm_syn.product_adaptation_suggestions,
                             distribution_considerations=llm_syn.distribution_considerations,
                             risks=llm_syn.risks,
@@ -534,6 +567,11 @@ def run_location_recommender(
                     if fb_reason and fb_reason not in prelim_fallback_reasons:
                         prelim_fallback_reasons.append(fb_reason)
                     sel_type, is_mand = _sel_meta(scored.location)
+                    lead_note = (
+                        _clean_ext_claim(ext_src_list[0].get("relevant_claim") or "", 140)
+                        if ext_src_list
+                        else ""
+                    )
                     preliminary_items.append(
                         LocationRecommendationItem(
                             location=scored.location,
@@ -545,10 +583,16 @@ def run_location_recommender(
                             confidence=EvidenceConfidence.LOW if ext_src_list else EvidenceConfidence.INSUFFICIENT,
                             criterion_scores=scored.criterion_scores,
                             why_selected=(
-                                f"Preliminary external-research candidate for {domain_spec.domain_label} in {scored.location} ({cand_country}): "
-                                + (ext_findings[0] if ext_findings else "local market validation needed before assigning a numeric score.")
+                                f"Target market evaluation for {domain_spec.domain_label} in {scored.location} ({cand_country}): "
+                                + (
+                                    f"external research highlights {lead_note}"
+                                    if lead_note
+                                    else "local buyer, channel, and compliance validation needed before assigning a numeric score."
+                                )
                             ),
                             supporting_findings=ext_findings,
+                            cultural_considerations=fallback_cultural,
+                            regulatory_considerations=fallback_regulatory,
                             distribution_considerations=[cat_profile.supply_chain_focus],
                             risks=[cat_profile.risk_focus],
                             missing_evidence=scored.missing_evidence,

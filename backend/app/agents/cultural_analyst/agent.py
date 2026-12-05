@@ -15,6 +15,7 @@ from ...models.product import Product, ProductType
 from ...schemas.common import Assumption, Confidence
 from ...schemas.knowledge_retrieval import CitationRead, EvidenceAssessmentRead, RetrievedChunkRead
 from ...services.evidence_assessment_service import EvidenceConfidence
+from ...services.geography_service import resolve_display_language
 from ...services.knowledge_retrieval_service import RetrievedChunk
 from ..base import (
     AgentExecutionMode,
@@ -568,6 +569,52 @@ def run_cultural_analyst(
                 )
             )
         if not evidence.all_chunks and ext_sources:
+            ext_ref_first = ext_sources[0].get("url")
+            target_lang_label = resolve_display_language(display_location, target_country=target_country)
+            language_findings.append(
+                CulturalFinding(
+                    finding=f"Localize buyer-facing packaging, care guides, and compliance disclosures into {target_lang_label} for {display_location}.",
+                    explanation="Derived from country/language localization rules alongside external market context.",
+                    evidence_reference=ext_ref_first,
+                    evidence_strength="LOW",
+                    provenance=FieldProvenance.MODEL_INFERENCE,
+                    is_verified_observation=False,
+                )
+            )
+            is_soft_prod = str(prod.get("product_type") or "").upper() == "SOFT" or "software" in str(prod.get("category") or "").lower()
+            packaging_findings.append(
+                CulturalFinding(
+                    finding=(
+                        f"Adapt digital UI onboarding, documentation, and workflow localization for {display_location} business users."
+                        if is_soft_prod
+                        else f"Adapt protective transit packaging and channel presentation for {display_location} retail and fulfillment standards."
+                    ),
+                    explanation=f"Domain-informed localization note for {prod.get('category') or 'target product category'}.",
+                    evidence_reference=ext_ref_first,
+                    evidence_strength="LOW",
+                    provenance=FieldProvenance.MODEL_INFERENCE,
+                    is_verified_observation=False,
+                )
+            )
+            barrier_findings.append(
+                CulturalFinding(
+                    finding=f"Verify buyer familiarity, local taste/format expectations, and provenance messaging for '{prod['name']}' in {display_location} via pilot testing.",
+                    explanation="Deterministic cultural caution when direct KB-A market interviews are not supplied.",
+                    evidence_reference=ext_ref_first,
+                    evidence_strength="LOW",
+                    provenance=FieldProvenance.MODEL_INFERENCE,
+                    is_verified_observation=False,
+                )
+            )
+            adaptations.append(
+                CulturalAdaptationItem(
+                    adaptation=f"Provide {target_lang_label} product story/specification inserts and clear sizing/care context while preserving authentic product identity in {display_location}.",
+                    rationale="External-research-backed fallback adaptation while preserving core origin heritage.",
+                    priority=AdaptationPriority.MEDIUM,
+                    provenance=FieldProvenance.MODEL_INFERENCE,
+                    evidence_reference=ext_ref_first,
+                )
+            )
             for src in ext_sources[:3]:
                 behavior_findings.append(
                     CulturalFinding(

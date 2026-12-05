@@ -481,11 +481,12 @@ def get_country_regulatory_context(target_country: str, domain_key: str) -> Coun
             retail_channel_note="local Indonesian distributors, authorized dealers, and regional digital marketplaces",
         )
 
+    lang_label = resolve_display_language(c, target_country=c)
     return CountryRegulatoryContext(
         country=c,
         primary_authority=f"National Customs & Sector Regulators ({c})",
-        framework_summary=f"Import customs classification, mandatory local language product labeling, product safety testing, and tax/GST/VAT compliance in {c}",
-        labeling_focus=f"Local-language statutory declarations, importer contact, safety notices, and verified certifications required in {c}",
+        framework_summary=f"Import customs classification, mandatory {lang_label} product labeling, product safety testing, and tax/GST/VAT compliance in {c}",
+        labeling_focus=f"{lang_label} statutory declarations, importer contact, safety notices, and verified certifications required in {c}",
         search_terms=f"{c} import regulations product safety labelling requirements",
         retail_channel_note=f"verified specialist importers, retail partners, and localized digital channels in {c}",
     )

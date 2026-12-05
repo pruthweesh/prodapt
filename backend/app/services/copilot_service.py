@@ -76,14 +76,14 @@ _ACTION_INTENT_PATTERNS = (
 _INTENT_RULES = (
     ("run_pipeline", re.compile(r"\b(run|start|launch|re-?run|retry|execute)\b.*\b(pipeline|full\s+expansion|complete\s+expansion|all\s+agents|workflow)\b", re.I)),
     ("generate_playbook", re.compile(r"\b(generate|create|export|download)\b.*\b(playbook|pdf|report)\b", re.I)),
-    ("location_comparison", re.compile(r"\b(compare|versus|vs\.?|better\s+than|which\s+(state|city|market)|second\s+state)\b", re.I)),
-    ("cultural_analysis", re.compile(r"\b(cultur|language|festival|diet|tradition|religious|messaging|localiz)\b", re.I)),
-    ("pricing_financial", re.compile(r"\b(pric|cost|margin|budget|break[- ]?even|affordable|inr|revenue|profit|unit\s+economics)\b", re.I)),
-    ("compliance_regulatory", re.compile(r"\b(comply|compliance|regulat|law|legal|license|fssai|bis|label|certif|tax|gst)\b", re.I)),
-    ("risk_analysis", re.compile(r"\b(risk|threat|barrier|challenge|downside|mitigat|failure)\b", re.I)),
-    ("market_research", re.compile(r"\b(competitor|market\s+size|demand|trend|segment|distribution|retail|kirana|e-?commerce)\b", re.I)),
-    ("expansion_strategy", re.compile(r"\b(strategy|go[- ]to[- ]market|gtm|roadmap|next\s+step|what\s+should\s+i\s+do|launch\s+plan|packaging)\b", re.I)),
-    ("product_analysis", re.compile(r"\b(analy[sz]e\s+(this|my)\s+product|product\s+profile|differentiator|positioning)\b", re.I)),
+    ("location_comparison", re.compile(r"\b(compare|versus|vs\.?|better\s+than|which\s+(?:state|country|city|market)|second\s+(?:state|country|market)|why\s+was\s+(?:this|the)\s+market\s+recommended)\b", re.I)),
+    ("cultural_analysis", re.compile(r"\b(cultur\w*|language\w*|festival\w*|diet\w*|tradition\w*|religi\w*|messaging|locali[sz]\w*)\b", re.I)),
+    ("pricing_financial", re.compile(r"\b(pric\w*|cost\w*|margin\w*|budget\w*|break[- ]?even|affordab\w*|inr|usd|eur|currency|revenue\w*|profit\w*|unit\s+economics)\b", re.I)),
+    ("compliance_regulatory", re.compile(r"\b(comply|compliance|regulat\w*|law\w*|legal\w*|licen[sc]\w*|fssai|fda|bis|ce\s+mark|gdpr|bpom|halal|label\w*|certif\w*|tax\w*|gst|vat|tariff\w*|customs)\b", re.I)),
+    ("risk_analysis", re.compile(r"\b(risk\w*|threat\w*|barrier\w*|challenge\w*|downside\w*|mitigat\w*|failure\w*|contradict\w*)\b", re.I)),
+    ("market_research", re.compile(r"\b(competitor\w*|market\s+size|demand|trend\w*|segment\w*|distribut\w*|retail\w*|kirana|e-?commerce|source\w*|evidence|citation\w*)\b", re.I)),
+    ("expansion_strategy", re.compile(r"\b(strateg\w*|go[- ]to[- ]market|gtm|roadmap|next\s+step\w*|what\s+should\s+i\s+do(?:\s+first)?|do\s+first|launch\s+plan|packaging|material\w*|ingredient\w*|unchang\w*|keep\s+unchanged|should\s+i\s+change|adapt\w*)\b", re.I)),
+    ("product_analysis", re.compile(r"\b(analy[sz]\w*\s+(?:this|my|our)\s+product|product\s+profile|differentiator\w*|positioning)\b", re.I)),
     ("follow_up", re.compile(r"^\s*(continue|go\s+on|tell\s+me\s+more|explain\s+that|why|what\s+about\s+the\s+(second|next|other|previous)|make\s+it)\b", re.I)),
 )
 
@@ -468,6 +468,45 @@ def _tool_get_pipeline_context(
                     }
                     for r in (od.get("synthesized_recommendations") or [])[:6]
                     if isinstance(r, dict)
+                ],
+            }
+        elif out.agent_name == "location_recommender" and isinstance(out.output_data, dict):
+            od = out.output_data
+            summary_entry["synthesized_summary"] = {
+                "expansion_strategy": od.get("expansion_strategy"),
+                "mandatory_target_preserved": od.get("mandatory_target_preserved"),
+                "recommendations": [
+                    {
+                        "location": r.get("location"),
+                        "country": r.get("country"),
+                        "selection_type": r.get("selection_type"),
+                        "why_selected": r.get("why_selected"),
+                        "supporting_findings": (r.get("supporting_findings") or [])[:3],
+                        "cultural_considerations": (r.get("cultural_considerations") or [])[:2],
+                        "regulatory_considerations": (r.get("regulatory_considerations") or [])[:2],
+                    }
+                    for r in (od.get("recommendations") or [])[:3]
+                    if isinstance(r, dict)
+                ],
+            }
+        elif out.agent_name == "compliance_validator" and isinstance(out.output_data, dict):
+            od = out.output_data
+            summary_entry["synthesized_summary"] = {
+                "target_country": od.get("target_country"),
+                "overall_compliance_status": od.get("overall_compliance_status"),
+                "corrective_actions": (od.get("corrective_actions") or [])[:4],
+                "warnings": (od.get("warnings") or [])[:3],
+            }
+        elif out.agent_name == "cultural_analyst" and isinstance(out.output_data, dict):
+            od = out.output_data
+            summary_entry["synthesized_summary"] = {
+                "target_location": od.get("target_location"),
+                "overall_cultural_compatibility": od.get("overall_cultural_compatibility"),
+                "recommended_adaptations": [
+                    a.get("adaptation") for a in (od.get("recommended_adaptations") or [])[:3] if isinstance(a, dict)
+                ],
+                "cultural_barriers": [
+                    b.get("finding") for b in (od.get("cultural_barriers") or [])[:3] if isinstance(b, dict)
                 ],
             }
         agent_summaries[out.agent_name] = summary_entry
@@ -976,43 +1015,123 @@ def _build_natural_fallback_text(
     pipeline_ctx: Optional[Dict[str, Any]],
     citation_items: List[CopilotCitationItem],
     web_results: Optional[List[ExternalResearchResult]] = None,
+    question: str = "",
 ) -> str:
-    """Create a natural, non-technical fallback reply when AI models cannot be reached."""
-    parts: List[str] = [
-        "The AI language service is temporarily unavailable right now, so here is a concise summary based on your current workspace."
-    ]
-    if product_ctx:
-        name = product_ctx.get("name")
-        cat = product_ctx.get("category") or product_ctx.get("product_type")
-        parts.append(f"**Product:** {name} ({cat}).")
-        if product_ctx.get("description"):
-            parts.append(_truncate(str(product_ctx["description"]), 240))
-    if pipeline_ctx:
-        outputs = pipeline_ctx.get("agent_outputs") or {}
-        completed = [k for k, v in outputs.items() if isinstance(v, dict) and v.get("status") == "COMPLETED"]
-        if completed:
-            parts.append(
-                f"Completed analysis covers {len(completed)} area(s), including "
-                f"{', '.join(a.replace('_', ' ') for a in completed[:4])}."
-            )
-        else:
-            parts.append("Full market analysis hasn't finished yet — you can run or retry the analysis pipeline anytime.")
-    if citation_items:
-        titles = ", ".join(c.source_title for c in citation_items[:3])
-        parts.append(f"I also found {len(citation_items)} relevant reference source(s): {titles}.")
-    elif web_results:
-        parts.append(f"Found {len(web_results)} external web reference(s) for verification.")
+    """Create a question-aware, workspace-grounded fallback reply when AI models cannot be reached."""
+    q_low = (question or "").strip().lower()
+    outputs = (pipeline_ctx or {}).get("agent_outputs") or {}
+    loc_sum = ((outputs.get("location_recommender") or {}).get("synthesized_summary") or {})
+    bgo_sum = ((outputs.get("business_growth_optimizer") or {}).get("synthesized_summary") or {})
+    comp_sum = ((outputs.get("compliance_validator") or {}).get("synthesized_summary") or {})
+    cult_sum = ((outputs.get("cultural_analyst") or {}).get("synthesized_summary") or {})
+    recs = loc_sum.get("recommendations") or []
+    lead_rec = recs[0] if recs and isinstance(recs[0], dict) else {}
+    proposal = bgo_sum.get("strategy_b_adaptation_proposal") or {}
 
-    if intent == "general_chat" and not product_ctx and not citation_items:
+    if intent == "general_chat" and not product_ctx and not pipeline_ctx and not citation_items:
         return (
             "The AI language service is temporarily unavailable right now (provider rate-limit or connectivity issue). "
             "No invented response was generated — please click Retry in a moment."
         )
-    if not product_ctx and not pipeline_ctx and not citation_items and not web_results:
-        parts.append(
-            "Both primary and backup AI providers could not complete the request right now. "
-            "Please retry in a moment."
-        )
+
+    parts: List[str] = []
+    if product_ctx:
+        name = product_ctx.get("name")
+        cat = product_ctx.get("category") or product_ctx.get("product_type")
+        parts.append(f"**Product:** {name} ({cat}).")
+
+    # Targeted question-specific synthesis from completed pipeline + external sources
+    if any(k in q_low for k in ("why", "recommended", "location", "market")) and lead_rec:
+        loc_label = lead_rec.get("location") or bgo_sum.get("target_country") or "the target market"
+        parts.append(f"**Market selection ({loc_label}):** {lead_rec.get('why_selected') or ''}".strip())
+        findings = [str(f) for f in (lead_rec.get("supporting_findings") or [])[:2] if f]
+        if findings:
+            parts.append("**Key supporting findings:**\n- " + "\n- ".join(findings))
+    elif any(k in q_low for k in ("keep unchanged", "unchanged", "remain", "not change")):
+        keep_items = [str(k) for k in (bgo_sum.get("keep_unchanged") or [])[:4] if k]
+        ret_note = proposal.get("retain_original_collection")
+        if ret_note and ret_note not in keep_items:
+            keep_items.insert(0, str(ret_note))
+        if keep_items:
+            parts.append("**What to keep unchanged:**\n- " + "\n- ".join(keep_items))
+    elif any(k in q_low for k in ("change", "adapt", "modify", "localization", "localise", "localize")):
+        changes = [
+            f"{r.get('title')}: {r.get('what_to_do')}"
+            for r in (bgo_sum.get("synthesized_recommendations") or [])
+            if isinstance(r, dict) and r.get("action_disposition") in ("CHANGE", "OPTIONAL")
+        ][:4]
+        for a in (cult_sum.get("recommended_adaptations") or [])[:2]:
+            if a and str(a) not in changes:
+                changes.append(str(a))
+        concept = proposal.get("proposed_product_concept")
+        if concept:
+            parts.append(f"**Adaptation direction:** {concept}")
+        if changes:
+            parts.append("**Recommended adjustments & validations:**\n- " + "\n- ".join(changes))
+    elif any(k in q_low for k in ("material", "ingredient", "sourcing", "manufactur")):
+        mat_opts = [str(m) for m in (proposal.get("material_options_and_rationale") or []) if m]
+        mfg = proposal.get("manufacturing_and_packaging_implications")
+        supplied_mats = (product_ctx or {}).get("ingredients_or_materials")
+        if supplied_mats:
+            is_soft = str((product_ctx or {}).get("product_type") or "").upper() == "SOFT" or "software" in str((product_ctx or {}).get("category") or "").lower()
+            mat_label = "Core software modules / components" if is_soft else "Current supplied materials/ingredients"
+            parts.append(f"**{mat_label}:** {', '.join(supplied_mats) if isinstance(supplied_mats, list) else supplied_mats}.")
+        if mat_opts:
+            parts.append("**Material & localization options:**\n- " + "\n- ".join(mat_opts))
+        if mfg:
+            parts.append(f"**Manufacturing & packaging note:** {mfg}")
+    elif any(k in q_low for k in ("cost", "price", "pricing", "budget", "margin")):
+        cost_items = [str(c) for c in (proposal.get("cost_and_pricing_components") or []) if c]
+        honesty = proposal.get("pricing_honesty_note")
+        missing_vals = (product_ctx or {}).get("missing_information") or []
+        if honesty:
+            parts.append(f"**Cost & pricing status:** {honesty}")
+        elif missing_vals:
+            parts.append(f"**Missing financial inputs:** {', '.join(str(m) for m in missing_vals)} (no fabricated unit margin is claimed).")
+        if cost_items:
+            parts.append("**Expected cost components to budget:**\n- " + "\n- ".join(cost_items))
+    elif any(k in q_low for k in ("source", "evidence", "citation", "url", "reference")):
+        ext_urls: List[str] = []
+        for ag_data in outputs.values():
+            ext_sum = (ag_data or {}).get("external_research_summary") or {}
+            for s in (ext_sum.get("sources") or [])[:3]:
+                if isinstance(s, dict) and s.get("url") and str(s.get("url")) not in ext_urls:
+                    ext_urls.append(f"{s.get('title') or 'Web source'} ({s.get('url')})")
+        for c in citation_items[:4]:
+            label = f"{c.source_title}" + (f" ({c.source_url})" if c.source_url else "")
+            if label not in ext_urls:
+                ext_urls.append(label)
+        if ext_urls:
+            parts.append("**Supporting external/knowledge sources retrieved:**\n- " + "\n- ".join(ext_urls[:6]))
+    elif any(k in q_low for k in ("first", "step", "pilot", "action", "do", "start")):
+        pilot = [str(p) for p in (proposal.get("pilot_testing_plan") or []) if p]
+        comp_acts = [str(c) for c in (comp_sum.get("corrective_actions") or [])[:2] if c]
+        steps_list = pilot or comp_acts
+        if steps_list:
+            parts.append("**Recommended immediate next steps:**\n- " + "\n- ".join(steps_list))
+    elif comp_sum and any(k in q_low for k in ("comply", "compliance", "regulat", "legal", "customs", "tariff", "label")):
+        auth = proposal.get("regulatory_authority") or comp_sum.get("target_country") or "target regulators"
+        parts.append(f"**Compliance status:** {comp_sum.get('overall_compliance_status')} ({auth}).")
+        acts = [str(c) for c in (comp_sum.get("corrective_actions") or [])[:3] if c]
+        if acts:
+            parts.append("**Priority verification checks:**\n- " + "\n- ".join(acts))
+
+    # Generic grounding summary if no specialized branch above matched or as brief closure
+    if len(parts) <= (1 if product_ctx else 0):
+        if bgo_sum.get("overall_business_assessment"):
+            parts.append(str(bgo_sum["overall_business_assessment"]))
+        elif product_ctx and product_ctx.get("description"):
+            parts.append(_truncate(str(product_ctx["description"]), 240))
+        completed = [k for k, v in outputs.items() if isinstance(v, dict) and v.get("status") == "COMPLETED"]
+        if completed:
+            parts.append(f"Completed analysis covers {len(completed)} agent area(s): {', '.join(a.replace('_', ' ') for a in completed[:5])}.")
+        if citation_items:
+            titles = ", ".join(c.source_title for c in citation_items[:3])
+            parts.append(f"Attached reference sources ({len(citation_items)}): {titles}.")
+        elif web_results:
+            parts.append(f"Found {len(web_results)} external web reference(s) for verification.")
+
+    parts.append("_Note: Generated directly from verified workspace agent outputs and retrieved sources while live AI language service was temporarily unavailable._")
     return "\n\n".join(parts)
 
 
@@ -1411,6 +1530,7 @@ def prepare_and_stream_message(
                 pipeline_ctx=pipeline_ctx,
                 citation_items=citation_items,
                 web_results=web_results,
+                question=trimmed_content,
             )
             if first_token_ms is None:
                 first_token_ms = int((time.perf_counter() - t_request_start) * 1000)
@@ -1640,6 +1760,7 @@ def send_message(
                 pipeline_ctx=pipeline_ctx,
                 citation_items=citation_items,
                 web_results=web_results,
+                question=trimmed_content,
             )
 
     provider_ms = int((time.perf_counter() - provider_start) * 1000)

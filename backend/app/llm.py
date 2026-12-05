@@ -85,6 +85,17 @@ _PERMANENT_REQUEST_PHRASES = frozenset(
         "404",
     ]
 )
+_TRANSIENT_OVERLOAD_PHRASES = frozenset(
+    [
+        "503",
+        "504",
+        "unavailable",
+        "deadline_exceeded",
+        "timed out",
+        "timeout",
+        "overloaded",
+    ]
+)
 
 _DEFAULT_GEMINI_FAST_MODEL = "gemini-2.0-flash"
 _DEFAULT_GROQ_FAST_MODEL = "llama-3.1-8b-instant"
@@ -638,6 +649,14 @@ def _is_permanent_request_error(exc: Exception) -> bool:
     return any(phrase in msg for phrase in _PERMANENT_REQUEST_PHRASES)
 
 
+def _is_transient_overload_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    name = type(exc).__name__.lower()
+    return isinstance(exc, TimeoutError) or "timeout" in name or any(
+        phrase in msg for phrase in _TRANSIENT_OVERLOAD_PHRASES
+    )
+
+
 def _extract_retry_after_seconds(exc: Exception) -> float:
     msg = str(exc)
     m = re.search(r"retry\s*(?:after|in|delay)?[:=\s]+(\d+(?:\.\d+)?)\s*s", msg, re.IGNORECASE)
@@ -710,6 +729,23 @@ def _call_provider_with_retry(
                 logger.warning("LLM permanent model/request error on %s — skipping retries.", provider)
                 raise
             if _is_quota_error(exc):
+                msg_low = str(exc).lower()
+                m_short = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", msg_low)
+                short_wait = float(m_short.group(1)) if m_short else None
+                if (
+                    short_wait is not None
+                    and short_wait <= 6.0
+                    and "per day" not in msg_low
+                    and "tpd" not in msg_low
+                    and attempt < _MAX_RETRIES - 1
+                ):
+                    sleep_secs = short_wait + 0.4
+                    logger.warning(
+                        "LLM %s hit short per-minute TPM limit — waiting %.2fs before retry.",
+                        provider, sleep_secs,
+                    )
+                    time.sleep(sleep_secs)
+                    continue
                 _mark_provider_cooldown(provider, exc)
                 logger.warning("LLM quota exhausted on %s — cooling down and falling back.", provider)
                 raise
@@ -720,6 +756,12 @@ def _call_provider_with_retry(
                     provider, attempt + 1, _MAX_RETRIES, _redact_secrets(exc), sleep_secs,
                 )
                 time.sleep(sleep_secs)
+            elif _is_transient_overload_error(exc):
+                _mark_provider_cooldown(provider, exc)
+                logger.warning(
+                    "LLM provider %s unavailable/timed out after %d attempts — cooling down and falling back.",
+                    provider, _MAX_RETRIES,
+                )
     raise last_exc
 
 

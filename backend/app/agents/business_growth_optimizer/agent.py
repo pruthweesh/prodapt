@@ -438,9 +438,16 @@ def run_business_growth_optimizer(
         business_risks.extend(r for r in llm_syn.business_risks if r not in business_risks)
         op_reqs = llm_syn.operational_requirements
     else:
+        has_ext_signals = bool((ext_meta or {}).get("sources")) if isinstance(ext_meta, dict) else False
+        has_upstream_signals = (
+            payload.cultural_analysis is not None
+            or payload.location_recommendations is not None
+            or payload.geo_output is not None
+            or payload.compliance_output is not None
+        )
         execution_mode = (
             AgentExecutionMode.INSUFFICIENT_EVIDENCE
-            if not evidence.all_chunks and not profitability.available
+            if not evidence.all_chunks and not profitability.available and not has_ext_signals and not has_upstream_signals
             else AgentExecutionMode.DETERMINISTIC_FALLBACK
         )
         if fallback_reason:
