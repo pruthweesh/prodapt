@@ -1,73 +1,155 @@
-import { useEffect, useState } from 'react'
-import './index.css'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { ProtectedRoute } from './components/auth/ProtectedRoute'
+import { AppShell } from './components/layout/AppShell'
+import { AuthProvider } from './context/AuthContext'
+import { WorkspaceProvider } from './context/WorkspaceContext'
+import { AgentsExplorerPage } from './pages/AgentsExplorerPage'
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
+import { LoginPage } from './pages/auth/LoginPage'
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
+import { SignupPage } from './pages/auth/SignupPage'
+import { CopilotPage } from './pages/CopilotPage'
+import { DashboardPage } from './pages/DashboardPage'
+import { KnowledgeBasePage } from './pages/KnowledgeBasePage'
+import { LocationsPage } from './pages/LocationsPage'
+import { MarketExpansionPage } from './pages/MarketExpansionPage'
+import { PipelinePage } from './pages/PipelinePage'
+import { PlaybookPage } from './pages/PlaybookPage'
+import { ProductProfilerPage } from './pages/ProductProfilerPage'
+import { ProfilePage } from './pages/ProfilePage'
+import { SettingsPage } from './pages/SettingsPage'
+import { ContactPage } from './pages/public/ContactPage'
+import { FeaturesPage } from './pages/public/FeaturesPage'
+import { HowItWorksPage } from './pages/public/HowItWorksPage'
+import { LandingPage } from './pages/public/LandingPage'
+import { PrivacyPage, TermsPage } from './pages/public/LegalPages'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
-
-function StatusBadge({ status }) {
-  if (status === 'loading') {
-    return (
-      <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm font-medium text-slate-300 backdrop-blur-sm border border-white/10">
-        <span className="size-2 rounded-full bg-yellow-400 animate-pulse" />
-        Checking API…
-      </span>
-    )
-  }
-  if (status === 'ok') {
-    return (
-      <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 px-4 py-1.5 text-sm font-medium text-emerald-300 backdrop-blur-sm border border-emerald-500/30">
-        <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
-        API online
-      </span>
-    )
-  }
+function ProtectedWorkspace({ children }) {
   return (
-    <span className="inline-flex items-center gap-2 rounded-full bg-rose-500/20 px-4 py-1.5 text-sm font-medium text-rose-300 backdrop-blur-sm border border-rose-500/30">
-      <span className="size-2 rounded-full bg-rose-400" />
-      API unreachable
-    </span>
+    <ProtectedRoute>
+      <AppShell>{children}</AppShell>
+    </ProtectedRoute>
+  )
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      {/* Public marketing, legal & authentication routes */}
+      <Route path="/" element={<LandingPage />} />
+      <Route path="/features" element={<FeaturesPage />} />
+      <Route path="/how-it-works" element={<HowItWorksPage />} />
+      <Route path="/contact" element={<ContactPage />} />
+      <Route path="/terms" element={<TermsPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+      {/* Authenticated SaaS workspace routes */}
+      <Route
+        path="/dashboard"
+        element={
+          <ProtectedWorkspace>
+            <DashboardPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/products"
+        element={
+          <ProtectedWorkspace>
+            <ProductProfilerPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/expand"
+        element={
+          <ProtectedWorkspace>
+            <MarketExpansionPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/locations"
+        element={
+          <ProtectedWorkspace>
+            <LocationsPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/pipeline"
+        element={
+          <ProtectedWorkspace>
+            <PipelinePage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/agents"
+        element={
+          <ProtectedWorkspace>
+            <AgentsExplorerPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/playbook"
+        element={
+          <ProtectedWorkspace>
+            <PlaybookPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/copilot"
+        element={
+          <ProtectedWorkspace>
+            <CopilotPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/knowledge"
+        element={
+          <ProtectedWorkspace>
+            <KnowledgeBasePage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <ProtectedWorkspace>
+            <ProfilePage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <ProtectedWorkspace>
+            <SettingsPage />
+          </ProtectedWorkspace>
+        }
+      />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   )
 }
 
 export default function App() {
-  const [apiStatus, setApiStatus] = useState('loading')
-
-  useEffect(() => {
-    fetch(`${API_URL}/health`)
-      .then((r) => r.json())
-      .then((data) => setApiStatus(data.status === 'ok' ? 'ok' : 'error'))
-      .catch(() => setApiStatus('error'))
-  }, [])
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 flex flex-col items-center justify-center px-4">
-      {/* Ambient glow */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-40 left-1/2 -translate-x-1/2 size-[600px] rounded-full bg-indigo-600/20 blur-[120px]" />
-        <div className="absolute bottom-0 right-0 size-[400px] rounded-full bg-violet-600/15 blur-[100px]" />
-      </div>
-
-      <main className="relative z-10 flex flex-col items-center gap-8 text-center">
-        {/* Logo / wordmark */}
-        <div className="flex flex-col items-center gap-3">
-          <div className="size-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-xl shadow-indigo-900/50">
-            <span className="text-3xl font-black text-white tracking-tight">P</span>
-          </div>
-          <h1 className="text-6xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-violet-300 to-purple-400">
-            Prodapt
-          </h1>
-          <p className="text-slate-400 text-lg max-w-md leading-relaxed">
-            Intelligent Product Adaptation &amp; Multi-Market Business Expansion Platform
-          </p>
-        </div>
-
-        {/* API health badge */}
-        <StatusBadge status={apiStatus} />
-
-        {/* Endpoint hint */}
-        <p className="text-slate-600 text-xs font-mono">
-          {API_URL}/health
-        </p>
-      </main>
-    </div>
+    <BrowserRouter>
+      <AuthProvider>
+        <WorkspaceProvider>
+          <AppRoutes />
+        </WorkspaceProvider>
+      </AuthProvider>
+    </BrowserRouter>
   )
 }

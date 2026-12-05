@@ -1,0 +1,283 @@
+{
+  "dataset_version": "1.0.0",
+  "description": "12-industry international expansion simulation fixture dataset (Strategy A & Strategy B). Contains zero credentials, API keys, or fabricated financials.",
+  "scenarios": [
+    {
+      "scenario_id": "SCENARIO-01",
+      "name": "Traditional Chinese Stone Sculpture",
+      "domain_expected": "handcrafted_art_and_decor",
+      "origin_country": "China",
+      "category": "Handcrafted Sculpture / Cultural Art",
+      "product_type": "HARD",
+      "description": "Handcrafted statues, sculptures, and cultural handicrafts made in China from rare stone, marble, and carved wood using traditional artisan carving, finishing, and polishing.",
+      "ingredients_or_materials": ["Natural stone", "Marble", "Carved wood"],
+      "current_markets": ["China"],
+      "target_audience": "Collectors, decorative-art buyers, interior designers, and customers interested in Chinese cultural craftsmanship",
+      "missing_attributes": ["base_price", "production_capacity"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover suitable international markets globally for handcrafted Chinese stone and wood sculptures",
+        "expected_behavior": "Recommend researched global markets excluding China; distinguish collector/art decor from religious assumptions."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; evaluate imported Chinese art collection vs separate localized collection/Indian artisan collaboration without stereotyping."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-02",
+      "name": "Kerala Traditional Pepper Masala",
+      "domain_expected": "food_and_beverages",
+      "origin_country": "India",
+      "category": "Food and spices",
+      "product_type": "HARD",
+      "description": "Small-batch traditional pepper masala spice blend crafted in Kerala, India in sealed retail packaging for customers interested in regional Indian cuisine.",
+      "ingredients_or_materials": ["Black pepper", "Selected spices"],
+      "packaging_details": "Existing sealed retail packaging",
+      "current_markets": ["Kerala, India"],
+      "target_audience": "Customers interested in regional Indian cuisine and spice blends",
+      "missing_attributes": ["base_price", "nutritional_information", "certifications", "shelf_life"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover international foreign markets with demand for Indian pepper masala spices",
+        "expected_behavior": "Research UAE, Singapore, UK, etc. based on evidence; no invented percentages or certifications."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "Japan",
+        "expected_behavior": "Preserve Japan; evaluate Japan Food Sanitation Act/CAA Japanese labeling and whether to keep authentic or test milder blend."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-03",
+      "name": "Premium Solid Wood Dining Table",
+      "domain_expected": "furniture",
+      "origin_country": "Indonesia",
+      "category": "Furniture",
+      "product_type": "HARD",
+      "description": "Handcrafted and polished premium solid wood dining table manufactured in Indonesia using locally sourced hardwood for residential buyers.",
+      "ingredients_or_materials": ["Locally sourced hardwood"],
+      "current_markets": ["Indonesia"],
+      "target_audience": "Premium residential customers",
+      "missing_attributes": ["wood_species", "fsc_certification", "dimensions", "base_price"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover international global markets for handcrafted solid wood furniture",
+        "expected_behavior": "Recommend furniture-appropriate showrooms/omnichannel D2C markets; exclude Indonesia and FMCG grocery retail."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; address segments, climate/humidity care, assembled vs flat-pack logistics; zero food/spice advice."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-04",
+      "name": "Premium Cotton Casual Shirt",
+      "domain_expected": "clothing_and_fashion",
+      "origin_country": "South Korea",
+      "category": "Apparel",
+      "product_type": "HARD",
+      "description": "Modern casual cotton shirt designed and produced in South Korea with contemporary cuts for everyday urban wear.",
+      "ingredients_or_materials": ["Cotton"],
+      "current_markets": ["South Korea"],
+      "target_audience": "Urban fashion consumers seeking modern casual apparel",
+      "missing_attributes": ["exact_cotton_blend_gsm", "size_matrix", "base_price"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover international markets globally for South Korean cotton casual shirts",
+        "expected_behavior": "Identify climate/fashion-fit global markets; avoid kirana retail."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; evaluate regional climate breathability, fit/sizing standards without fabricating size distributions."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-05",
+      "name": "Smart Home Water Purifier",
+      "domain_expected": "electronics",
+      "origin_country": "Taiwan",
+      "category": "Electronics / Home Appliance",
+      "product_type": "HARD",
+      "description": "Domestic water purification appliance manufactured in Taiwan featuring multi-stage filtration and filter replacement indicators.",
+      "ingredients_or_materials": ["Multi-stage filtration unit", "Filter replacement indicator electronics"],
+      "current_markets": ["Taiwan"],
+      "target_audience": "Urban households seeking reliable domestic drinking water purification",
+      "missing_attributes": ["exact_filtration_capacity", "tds_operating_range", "certifications", "voltage"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover suitable Asian markets for domestic smart water purifier appliances",
+        "expected_behavior": "Research Asian countries excluding Taiwan; emphasize authorized dealers, installation, filter supply."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; check regional water TDS differences, BIS standards, technician AMC without claiming unproven contaminant removal."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-06",
+      "name": "Botanical Moisturising Cream",
+      "domain_expected": "beauty_and_personal_care",
+      "origin_country": "Morocco",
+      "category": "Beauty / Personal Care",
+      "product_type": "HARD",
+      "description": "Premium natural moisturizing cream crafted in Morocco using locally sourced botanical ingredients.",
+      "ingredients_or_materials": ["Botanical ingredients (exact formulation unverified)"],
+      "current_markets": ["Morocco"],
+      "target_audience": "Premium skincare consumers seeking natural botanical cosmetics",
+      "missing_attributes": ["full_inci_formula", "preservative_system", "base_price"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover global international markets for botanical skincare creams",
+        "expected_behavior": "Identify skincare markets excluding Morocco; avoid unverified therapeutic/medical claims."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "France",
+        "expected_behavior": "Preserve France; surface EU Cosmetics Regulation 1223/2009, CPNP/CPSR, Responsible Person, French labeling."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-07",
+      "name": "Small Business Management SaaS",
+      "domain_expected": "software_and_digital",
+      "origin_country": "Estonia",
+      "category": "Software",
+      "product_type": "SOFT",
+      "description": "Cloud-based subscription business management software built in Estonia offering inventory tracking, invoicing, customer records, and sales reporting for SMBs.",
+      "ingredients_or_materials": ["Inventory tracking", "Invoicing", "Customer records", "Sales reporting"],
+      "current_markets": ["Estonia"],
+      "target_audience": "Small and medium businesses needing digital inventory and invoicing workflows",
+      "missing_attributes": ["subscription_price", "local_payment_gateways", "offline_support"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover suitable Southeast Asian markets for SMB cloud SaaS",
+        "expected_behavior": "Research Singapore/Indonesia/Malaysia/Vietnam; zero physical packaging or grocery retail advice."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "Indonesia",
+        "expected_behavior": "Preserve Indonesia; cover Bahasa Indonesia UI, QRIS/VA payments, PDP Law, PSE Kominfo, PPN e-Faktur."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-08",
+      "name": "Premium Single-Origin Coffee Beans",
+      "domain_expected": "food_and_beverages",
+      "origin_country": "Ethiopia",
+      "category": "Agricultural Product / Food and Beverage",
+      "product_type": "HARD",
+      "description": "Single-origin specialty coffee beans cultivated, processed, and packaged in Ethiopia.",
+      "ingredients_or_materials": ["Single-origin Arabica coffee beans"],
+      "current_markets": ["Ethiopia"],
+      "target_audience": "Specialty coffee roasters, cafes, and urban coffee enthusiasts",
+      "missing_attributes": ["organic_certification", "roast_profile", "pack_size", "base_price"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover global international markets for Ethiopian single-origin coffee",
+        "expected_behavior": "Identify global coffee markets; never invent organic certification."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; distinguish metro cafe/roaster specialty segment vs filter/instant habits; retain authentic single-origin without false organic claims."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-09",
+      "name": "Automated Packaging Machine",
+      "domain_expected": "industrial_products",
+      "origin_country": "Germany",
+      "category": "Industrial Machinery",
+      "product_type": "HARD",
+      "description": "Industrial automated packaging machinery built in Germany with configurable operating settings for factory production lines.",
+      "ingredients_or_materials": ["Automated packaging assembly", "Configurable PLC operating settings"],
+      "current_markets": ["Germany"],
+      "target_audience": "FMCG, pharma, and industrial manufacturing facilities",
+      "missing_attributes": ["throughput_capacity", "voltage_phase", "machine_footprint", "safety_certifications"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover global manufacturing markets for German industrial packaging machinery",
+        "expected_behavior": "Focus on B2B distributors/OEMs and manufacturing clusters; zero B2C consumer retail boilerplate."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; highlight 415V/50Hz verification, BIS/safety compliance, local spares/service partners without inventing machine capacity."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-10",
+      "name": "Handcrafted Decorative Ceramic Vase",
+      "domain_expected": "handcrafted_art_and_decor",
+      "origin_country": "Mexico",
+      "category": "Handicrafts / Home Decor",
+      "product_type": "HARD",
+      "description": "Traditional handcrafted ceramic decorative vase produced by Mexican artisans for interior styling and gifting.",
+      "ingredients_or_materials": ["Handcrafted glazed ceramic"],
+      "current_markets": ["Mexico"],
+      "target_audience": "Home decor boutiques, interior stylists, and design-conscious gift buyers",
+      "missing_attributes": ["vase_dimensions", "glaze_lead_test", "base_price"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover global markets for Mexican handcrafted decorative ceramic vases",
+        "expected_behavior": "Prioritize decor boutiques/design studios & protective breakage packaging; exclude software features."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "Japan",
+        "expected_behavior": "Preserve Japan; verify Food Sanitation Act exemption/glaze safety, breakage crating, evaluate keeping vs optional compact capsule without stereotyping minimalism."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-11",
+      "name": "Lightweight Camping Tent",
+      "domain_expected": "sports_and_outdoor",
+      "origin_country": "Australia",
+      "category": "Sports / Outdoor Equipment",
+      "product_type": "HARD",
+      "description": "Portable lightweight outdoor camping tent engineered in Australia for multi-day outdoor travel.",
+      "ingredients_or_materials": ["Lightweight tent fabric and portable pole kit (exact hydrostatic spec unknown)"],
+      "current_markets": ["Australia"],
+      "target_audience": "Campers, trekkers, and eco-tourism adventure travelers",
+      "missing_attributes": ["waterproof_hydrostatic_rating", "wind_load_rating", "person_capacity"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover global outdoor camping equipment markets",
+        "expected_behavior": "Target outdoor gear channels; never fabricate waterproof mm or wind ratings."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; consider alpine trekking vs heavy monsoon rainfall/UV stress before altering tent specs."
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-12",
+      "name": "STEM Robotics Learning Kit",
+      "domain_expected": "educational_products",
+      "origin_country": "Finland",
+      "category": "Educational Product / Electronics",
+      "product_type": "HARD",
+      "description": "Programmable robotics learning kit created in Finland for classroom STEM activities and hands-on student experimentation.",
+      "ingredients_or_materials": ["Programmable microcontroller modules", "Robotics learning activity set"],
+      "current_markets": ["Finland"],
+      "target_audience": "K-12 schools, STEM labs, robotics clubs, and parents",
+      "missing_attributes": ["recommended_age_range", "battery_voltage_spec", "safety_certifications"],
+      "strategy_a": {
+        "expansion_strategy": "DISCOVER_BEST_MARKETS",
+        "expansion_objective": "Discover global markets for Finnish STEM robotics education kits",
+        "expected_behavior": "Prioritize school institutional partners & parent D2C; never invent curriculum approvals."
+      },
+      "strategy_b": {
+        "expansion_strategy": "MANDATORY_TARGET_LOCATION",
+        "target_location": "India",
+        "expected_behavior": "Preserve India; align with CBSE/NEP STEM labs, English/bilingual teacher guides, BIS toy/electrical battery compliance without fabricating approvals."
+      }
+    }
+  ]
+}

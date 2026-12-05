@@ -1,27 +1,38 @@
-version: "3.9"
-
 services:
   db:
     image: postgis/postgis:16-3.4
     container_name: prodapt_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: prodapt
-      POSTGRES_PASSWORD: prodapt
-      POSTGRES_DB: prodapt
+      POSTGRES_USER: ${POSTGRES_USER:-prodapt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-prodapt}
+      POSTGRES_DB: ${POSTGRES_DB:-prodapt}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-prodapt} -d ${POSTGRES_DB:-prodapt}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   redis:
     image: redis:7-alpine
     container_name: prodapt_redis
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
 volumes:
   db_data:
