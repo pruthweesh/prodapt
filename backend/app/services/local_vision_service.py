@@ -574,6 +574,41 @@ def _is_memory_error_text(msg: str) -> bool:
     return any(tok in low for tok in _MEMORY_ERROR_PHRASES)
 
 
+_OLLAMA_VISION_FORMAT_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "object_identity_and_category": {"type": "string"},
+        "shape_and_structure": {"type": "string"},
+        "visible_proportions": {"type": "string"},
+        "material_appearance": {"type": "string"},
+        "surface_texture": {"type": "string"},
+        "colours_and_finishes": {"type": "array", "items": {"type": "string"}},
+        "decorative_elements": {"type": "array", "items": {"type": "string"}},
+        "manufacturing_characteristics_visible": {"type": "array", "items": {"type": "string"}},
+        "design_patterns": {"type": "array", "items": {"type": "string"}},
+        "cultural_or_artistic_features": {"type": "array", "items": {"type": "string"}},
+        "visible_damage_or_defects": {"type": "array", "items": {"type": "string"}},
+        "possible_product_variants": {"type": "array", "items": {"type": "string"}},
+        "packaging_visible": {"type": ["string", "null"]},
+        "readable_text": {"type": ["string", "null"]},
+        "model_interpretations": {"type": "array", "items": {"type": "string"}},
+        "speculative_inferences": {"type": "array", "items": {"type": "string"}},
+        "unknown_unverifiable_from_image": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "object_identity_and_category",
+        "shape_and_structure",
+        "material_appearance",
+        "surface_texture",
+        "colours_and_finishes",
+        "decorative_elements",
+        "cultural_or_artistic_features",
+        "model_interpretations",
+        "unknown_unverifiable_from_image",
+    ],
+}
+
+
 def _call_ollama_vision_single(
     *,
     png_bytes: bytes,
@@ -584,31 +619,39 @@ def _call_ollama_vision_single(
     """Call local Ollama `/api/chat` sequentially with structured JSON schema and memory-safe options."""
     base_url = _ollama_base_url()
     b64 = base64.b64encode(png_bytes).decode("ascii")
+    is_qwen3 = "qwen3" in (model or "").lower()
+    messages: List[Dict[str, Any]] = [
+        {
+            "role": "system",
+            "content": (
+                "Inspect uploaded product images concisely and honestly. Output ONLY one valid JSON object. "
+                "Fill all required fields using ONLY directly visible features (1 concise sentence per string/item). "
+                "Separate DIRECT visual observations from model interpretations and guesses. "
+                "NEVER claim exact weight, physical dimensions, unit cost, chemical/mineral composition, "
+                "manufacturing technique authenticity, or historical/country origin is verified from a photograph alone."
+            ),
+        },
+        {
+            "role": "user",
+            "content": prompt,
+            "images": [b64],
+        },
+    ]
+    if is_qwen3:
+        # Prefill closes Qwen3 thinking blocks cleanly so constrained JSON generation finishes quickly on CPU.
+        messages.append({"role": "assistant", "content": "<think>\n\n</think>\n{"})
+
     payload = {
         "model": model,
         "stream": False,
-        "keep_alive": "3m",
-        "format": LocalVisionObservationSchema.model_json_schema(),
+        "keep_alive": "5m",
+        "format": _OLLAMA_VISION_FORMAT_SCHEMA,
         "options": {
             "temperature": 0.1,
             "num_ctx": 2048,
+            "num_predict": 800,
         },
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You inspect uploaded product images with strict honesty. "
-                    "Separate DIRECT visual observations from model interpretations and guesses. "
-                    "NEVER claim exact weight, physical dimensions, unit cost, chemical/mineral composition, "
-                    "manufacturing technique authenticity, or historical/country origin is verified from a photograph alone."
-                ),
-            },
-            {
-                "role": "user",
-                "content": prompt,
-                "images": [b64],
-            },
-        ],
+        "messages": messages,
     }
     with _local_inference_lock:
         with httpx.Client(timeout=timeout_seconds) as client:
@@ -620,8 +663,25 @@ def _call_ollama_vision_single(
         raise RuntimeError(f"Ollama HTTP {resp.status_code}: {body_snippet}")
     data = resp.json()
     content = str(((data.get("message") or {}).get("content")) or "")
+    if is_qwen3 and content.strip() and not content.lstrip().startswith("{"):
+        content = "{" + content
     raw_obj = _extract_json_object(content)
-    return LocalVisionObservationSchema.model_validate(raw_obj)
+    obs = LocalVisionObservationSchema.model_validate(raw_obj)
+    has_signal = any(
+        [
+            bool((obs.object_identity_and_category or "").strip()),
+            bool((obs.shape_and_structure or "").strip()),
+            bool((obs.visible_proportions or "").strip()),
+            bool((obs.material_appearance or "").strip()),
+            bool((obs.surface_texture or "").strip()),
+            bool(obs.colours_and_finishes),
+            bool(obs.decorative_elements),
+            bool(obs.cultural_or_artistic_features),
+        ]
+    )
+    if not has_signal:
+        raise ValueError("Vision model returned empty visual observation fields")
+    return obs
 
 
 def analyze_image_with_local_ollama(
