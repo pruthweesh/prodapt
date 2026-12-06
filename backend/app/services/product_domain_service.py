@@ -1549,9 +1549,10 @@ def validate_and_synthesize_recommendations(
             f"Keep verified core formulation/materials ({mat_str}) unchanged; no market evidence justifies altering core composition."
         )
     if confirmed_facts.get("base_price") is not None and not compliance_list:
-        curr = confirmed_facts.get("currency") or "INR"
+        curr = confirmed_facts.get("currency")
+        price_str = f"{curr} {confirmed_facts['base_price']}" if curr else f"{confirmed_facts['base_price']} (source currency unverified)"
         keep_unchanged.append(
-            f"Keep baseline selling price ({curr} {confirmed_facts['base_price']}) as the reference anchor pending local comparable checks."
+            f"Keep baseline selling price ({price_str}) as the reference anchor pending local comparable checks."
         )
     keep_unchanged.append(domain.core_strengths_hint)
 
@@ -1728,3 +1729,287 @@ def build_strategy_b_adaptation_proposal(
             f"Verify real landed unit economics ({'manufacturing_cost missing' if not has_manufacturing_cost else 'cost inputs supplied'}) before bulk inventory commitment.",
         ],
     }
+
+
+def _extract_numeric_weight_kg(weight_text: Optional[str]) -> Optional[float]:
+    if not weight_text:
+        return None
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(?:kg|kilogram)", str(weight_text), re.IGNORECASE)
+    if m:
+        try:
+            return float(m.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def build_strategy_b_value_discovery(
+    *,
+    domain: DomainRuleSet,
+    display_location: str,
+    origin_country: Optional[str] = None,
+    external_sources: Optional[Sequence[Dict[str, Any]]] = None,
+    cultural_summary: Optional[str] = None,
+    geo_summary: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build structured 6-pillar Strategy B target-location value discovery grounded in research."""
+    target_country = infer_target_country(display_location)
+    src_list = [s for s in (external_sources or []) if isinstance(s, dict)]
+    dk = domain.domain_key
+
+    def _matching_claims(keywords: Tuple[str, ...], limit: int = 2) -> List[str]:
+        hits: List[str] = []
+        for s in src_list:
+            blob = f"{s.get('title') or ''} {s.get('relevant_claim') or ''} {s.get('snippet') or ''}"
+            if any(k in blob.lower() for k in keywords):
+                title = str(s.get("title") or "Source").strip()[:70]
+                claim = str(s.get("relevant_claim") or s.get("snippet") or "").strip()[:140]
+                hits.append(f"{title}: {claim}" if claim else title)
+                if len(hits) >= limit:
+                    break
+        return hits
+
+    is_heavy_craft = dk in ("handcrafted_art_and_decor", "furniture")
+    res_claims = _matching_claims(("stone", "marble", "granite", "wood", "timber", "clay", "raw material", "quarry", "agro", "spice", "resource"))
+    craft_claims = _matching_claims(("artisan", "craft", "carving", "workshop", "weaver", "studio", "guild", "handcraft", "handcrafted"))
+    culture_claims = _matching_claims(("cultur", "heritage", "temple", "festival", "feng shui", "architect", "interior", "decor", "tradition"))
+    comm_claims = _matching_claims(("market", "retail", "gallery", "hotel", "b2b", "hospitality", "buyer", "collector", "ecommerce", "distributor"))
+    mfg_claims = _matching_claims(("manufactur", "assembly", "finish", "partner", "oem", "local production", "workshop"))
+    log_claims = _matching_claims(("port", "freight", "shipping", "container", "warehouse", "customs", "logistics", "transport"))
+
+    def _pillar(status_hits: List[str], default_summary: str, action_prompt: str) -> Dict[str, Any]:
+        return {
+            "status": "EVIDENCE_OBSERVED" if status_hits else "REQUIRES_LOCAL_VERIFICATION",
+            "signals": status_hits,
+            "assessment": status_hits[0] if status_hits else default_summary,
+            "verification_step": action_prompt,
+        }
+
+    if target_country.lower() == "india" and is_heavy_craft:
+        default_res = f"Explore regional natural stone, sandstone/granite quarries, seasoned wood, or ceramic inputs around {display_location} only via verified ethical/local suppliers."
+        default_craft = f"Evaluate independent regional carving/stonecraft guilds near {display_location} to co-create localized editions without shipping heavy raw stone overseas."
+        default_mfg = f"Local finishing, plinth fabrication, or co-produced regional craft series in {display_location} may materially lower sea freight burden per unit."
+    elif dk == "software_and_digital":
+        default_res = f"Assess local cloud infrastructure, fintech/payment rails, and regional developer ecosystems in {display_location}."
+        default_craft = f"Tap local technical implementation partners, UX translators, and regional support specialists in {display_location}."
+        default_mfg = f"Software customization via localized onboarding templates and regional compliance modules requires zero physical manufacturing."
+    else:
+        default_res = f"Identify verified regional raw-material or packaging suppliers near {display_location} suited to {domain.domain_label}."
+        default_craft = f"Map specialized local craftspeople, technical assemblers, or finishing studios in {display_location}."
+        default_mfg = f"Evaluate light final assembly, localized packaging, or contract finishing near {display_location} vs importing 100% finished units."
+
+    return {
+        "target_location": display_location,
+        "target_country": target_country,
+        "origin_country": origin_country,
+        "natural_resources": _pillar(
+            res_claims,
+            default_res,
+            f"Verify raw material grades, unit cost, and environmental permits in {display_location}.",
+        ),
+        "traditional_craftsmanship": _pillar(
+            craft_claims,
+            default_craft,
+            f"Audit sample workmanship quality, turnaround capacity, and fair-trade terms with local studios in {display_location}.",
+        ),
+        "cultural_heritage": _pillar(
+            culture_claims or ([cultural_summary[:180]] if cultural_summary else []),
+            f"Identify authentic cultural motifs, patronage traditions, and buyer symbolism in {display_location} rather than imposing foreign symbolism inappropriately.",
+            "Consult local cultural/architectural curators before commissioning target-region motifs.",
+        ),
+        "commercial_opportunities": _pillar(
+            comm_claims,
+            f"Test high-intent hospitality, interior design, specialty retail, and collector buyers in {display_location}.",
+            f"Secure 5-10 discovery meetings with target commercial buyers in {display_location}.",
+        ),
+        "manufacturing_opportunities": _pillar(
+            mfg_claims,
+            default_mfg,
+            f"Compare landed import unit cost against co-manufacturing or local finishing economics in {display_location}.",
+        ),
+        "logistics": _pillar(
+            log_claims or ([geo_summary[:180]] if geo_summary else []),
+            f"Confirm nearest maritime port, inland freight corridor, customs clearance lead time, and safe heavy-cargo handling in {display_location}.",
+            f"Obtain binding freight, crating, and customs brokerage quotes into {display_location}.",
+        ),
+    }
+
+
+def build_strategy_b_opportunity_portfolio(
+    *,
+    domain: DomainRuleSet,
+    product_name: str,
+    product_category: str,
+    display_location: str,
+    origin_country: Optional[str] = None,
+    materials_or_ingredients: Optional[Sequence[str]] = None,
+    weight_text: Optional[str] = None,
+    dimensions_text: Optional[str] = None,
+    selling_price: Optional[float] = None,
+    manufacturing_cost: Optional[float] = None,
+    currency: str = "INR",
+    has_kb_evidence: bool = False,
+    external_source_count: int = 0,
+    cultural_barriers: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Evaluate and rank 4 coexisting Strategy B opportunity tracks across all 17 criteria."""
+    target_country = infer_target_country(display_location)
+    reg_ctx = get_country_regulatory_context(target_country, domain.domain_key)
+    weight_kg = _extract_numeric_weight_kg(weight_text)
+    is_heavy = (weight_kg is not None and weight_kg >= 50.0) or domain.domain_key in ("handcrafted_art_and_decor", "furniture", "industrial_products") and bool(weight_kg and weight_kg >= 50.0)
+    cross_border = bool(origin_country and origin_country.lower() != target_country.lower())
+    has_cultural_gap = cross_border or bool(cultural_barriers)
+    dk = domain.domain_key
+    origin_lbl = origin_country or "origin market"
+    mat_str = ", ".join(str(x) for x in (materials_or_ingredients or [])[:4]) or "verified core materials"
+    ev_conf = "MEDIUM" if has_kb_evidence else ("LOW" if external_source_count > 0 else "INSUFFICIENT")
+
+    def _scores(base: Dict[str, float]) -> Tuple[Dict[str, float], float]:
+        criteria_keys = (
+            "product_capabilities", "craftsmanship_resources", "brand_identity",
+            "origin_cultural_meaning", "target_market_culture", "target_location_resources",
+            "local_talent_artisans", "customer_preferences", "buyer_segments",
+            "competitive_landscape", "shipping_logistics_constraints", "pricing_profitability",
+            "regulatory_trade_rules", "channel_feasibility", "sustainability_durability",
+            "execution_complexity", "commercial_upside",
+        )
+        full = {k: round(float(base.get(k, 0.55)), 2) for k in criteria_keys}
+        avg = round(sum(full.values()) / len(criteria_keys) * 100.0, 1)
+        return full, avg
+
+    # Compute genuine domain/logistics/cultural signals per track without hardcoding product names
+    if dk == "handcrafted_art_and_decor" and is_heavy and cross_border:
+        s_orig = {"shipping_logistics_constraints": 0.25, "pricing_profitability": 0.42, "target_market_culture": 0.40, "customer_preferences": 0.45, "commercial_upside": 0.48, "brand_identity": 0.82, "origin_cultural_meaning": 0.90, "execution_complexity": 0.45}
+        s_mod = {"shipping_logistics_constraints": 0.55, "pricing_profitability": 0.62, "target_market_culture": 0.65, "customer_preferences": 0.68, "commercial_upside": 0.68, "brand_identity": 0.80, "origin_cultural_meaning": 0.85, "execution_complexity": 0.60, "product_capabilities": 0.78}
+        s_loc = {"shipping_logistics_constraints": 0.82, "pricing_profitability": 0.78, "target_market_culture": 0.88, "target_location_resources": 0.85, "local_talent_artisans": 0.86, "customer_preferences": 0.82, "buyer_segments": 0.80, "commercial_upside": 0.85, "channel_feasibility": 0.76, "brand_identity": 0.74, "origin_cultural_meaning": 0.75, "execution_complexity": 0.58}
+        s_comp = {"shipping_logistics_constraints": 0.74, "pricing_profitability": 0.72, "target_market_culture": 0.72, "customer_preferences": 0.74, "commercial_upside": 0.70, "execution_complexity": 0.75, "channel_feasibility": 0.76}
+    elif dk == "software_and_digital":
+        s_orig = {"shipping_logistics_constraints": 0.95, "pricing_profitability": 0.78, "target_market_culture": 0.65, "execution_complexity": 0.85, "commercial_upside": 0.75}
+        s_mod = {"shipping_logistics_constraints": 0.95, "pricing_profitability": 0.82, "target_market_culture": 0.85, "regulatory_trade_rules": 0.82, "channel_feasibility": 0.84, "commercial_upside": 0.86, "execution_complexity": 0.78}
+        s_loc = {"target_market_culture": 0.75, "commercial_upside": 0.70, "execution_complexity": 0.55}
+        s_comp = {"pricing_profitability": 0.72, "commercial_upside": 0.68, "execution_complexity": 0.70}
+    else:
+        freight_pen = 0.35 if (is_heavy and cross_border) else 0.72
+        cult_fit = 0.52 if has_cultural_gap else 0.76
+        s_orig = {"shipping_logistics_constraints": freight_pen, "target_market_culture": cult_fit, "brand_identity": 0.78, "origin_cultural_meaning": 0.80, "commercial_upside": 0.60 if not is_heavy else 0.50}
+        s_mod = {"shipping_logistics_constraints": min(0.85, freight_pen + 0.18), "target_market_culture": 0.78, "regulatory_trade_rules": 0.76, "channel_feasibility": 0.78, "commercial_upside": 0.78, "execution_complexity": 0.68}
+        s_loc = {"target_market_culture": 0.82, "target_location_resources": 0.74, "local_talent_artisans": 0.72, "shipping_logistics_constraints": 0.80, "commercial_upside": 0.74 if is_heavy else 0.64, "execution_complexity": 0.54}
+        s_comp = {"shipping_logistics_constraints": 0.76, "pricing_profitability": 0.70, "commercial_upside": 0.68, "execution_complexity": 0.72}
+
+    raw_tracks = [
+        {
+            "track_key": "ORIGINAL_CONTINUATION",
+            "title": f"Continue Original '{product_name}' As Authentic Flagship",
+            "scores": s_orig,
+            "suitability": SUITABILITY_CONDITIONAL if (is_heavy and cross_border) or has_cultural_gap else SUITABILITY_RECOMMENDED,
+            "potential": "NICHE" if (is_heavy and cross_border) else "MODERATE",
+            "summary": (
+                f"Retain '{product_name}' in its authentic {origin_lbl} form without altering core iconography or build. "
+                + (
+                    f"Given its substantial unit mass ({weight_text or 'heavy unit'}) and distinct heritage, position strictly as a made-to-order/flagship collector piece for hospitality, museums, or specialty galleries in {display_location} rather than mass retail."
+                    if (is_heavy and cross_border)
+                    else f"Suitable for specialist buyers and authenticity-seeking segments in {display_location} with compliant labeling."
+                )
+            ),
+            "segments": ["Specialist art collectors", "Luxury hospitality & themed commercial spaces", "Cultural institutions & heritage interior studios"] if dk == "handcrafted_art_and_decor" else [f"Niche authenticity-seeking buyers in {display_location}"],
+            "channels": [reg_ctx.retail_channel_note, "Direct B2B architectural & trade commissions"],
+            "changes": [f"Add {target_country} import documentation, origin story provenance cards, and bilingual care guide."],
+            "keep": [f"Preserve original {origin_lbl} silhouette, {mat_str}, and cultural authenticity completely intact."],
+            "alignment": f"Avoids cultural distortion by presenting '{product_name}' respectfully as an authentic {origin_lbl} heritage work.",
+            "ops": ["Reinforced export crating", f"{reg_ctx.primary_authority} import compliance"],
+            "risks": ["High per-unit sea freight and narrow mass-market cultural fit" if (is_heavy and cross_border) else "Narrow specialist appeal without local positioning"],
+            "validation": [f"Obtain door-to-door landed freight + duty quote into {display_location} and test interest with 5+ B2B/gallery buyers."],
+        },
+        {
+            "track_key": "MODIFIED_ORIGINAL",
+            "title": f"Adapt Commercial Packaging, Scale & Go-to-Market Format in {display_location}",
+            "scores": s_mod,
+            "suitability": SUITABILITY_RECOMMENDED,
+            "potential": "MODERATE" if (is_heavy and cross_border and dk == "handcrafted_art_and_decor") else "HIGH",
+            "summary": (
+                f"Keep core heritage integrity of '{product_name}' intact (NEVER alter traditional/sacred iconography into another culture's deity), "
+                f"while adapting commercial format for {display_location}: add tabletop/compact scaled editions (reducing weight/freight per order), bilingual storytelling & care kits, and protective modular crating."
+                if is_heavy and dk == "handcrafted_art_and_decor"
+                else f"Retain core identity while adapting pack sizing, labeling ({reg_ctx.labeling_focus}), pricing tiers, and commercial presentation to match {display_location} channel realities."
+            ),
+            "segments": ["Boutique design studios & upscale residential buyers", "Premium gifting & hospitality procurement"] if dk == "handcrafted_art_and_decor" else [f"Mainstream & premium category buyers in {display_location}"],
+            "channels": [reg_ctx.retail_channel_note, "Curated online B2B trade portals", "Specialty retail showrooms"],
+            "changes": [
+                "Introduce lighter/scaled tabletop or courtyard-friendly SKU option alongside full-size custom order." if is_heavy else f"Localize labeling, pack format, and warranty/usage guides per {reg_ctx.primary_authority}.",
+                "Develop multilingual cultural provenance booklet explaining traditional artistry accurately.",
+            ],
+            "keep": [f"Keep authentic {origin_lbl} artistic identity and {mat_str} workmanship uncorrupted."],
+            "alignment": f"Bridges {origin_lbl} craftsmanship with practical buyer logistics and showroom display constraints in {display_location} without cultural misrepresentation.",
+            "ops": ["Compact-SKU mold/pattern QA", "Shock-tested export packaging", "Local warehousing for smaller units"],
+            "risks": ["Over-simplifying craft details in smaller scales; additional SKU tooling cost" if is_heavy else "Labeling and localization lead times"],
+            "validation": [f"Prototype 1 compact/adapted unit and validate landed retail price tolerance with {display_location} design buyers."],
+        },
+        {
+            "track_key": "LOCATION_INSPIRED_COLLECTION",
+            "title": f"Co-Create a Distinct '{display_location}' Local-Heritage Collection",
+            "scores": s_loc,
+            "suitability": SUITABILITY_RECOMMENDED,
+            "potential": "HIGH" if (is_heavy or has_cultural_gap) else "MODERATE",
+            "summary": (
+                f"Launch a separate new line conceived specifically around {display_location} aesthetic preferences, local materials, and vetted regional craftspeople — alongside (not replacing or hybridizing) the original {origin_lbl} '{product_name}'. Eliminates cross-border heavy freight bottlenecks while unlocking mainstream regional buyers."
+            ),
+            "segments": ["Mainstream residential & commercial interior buyers in " + display_location, "Hospitality & civic developments preferring local heritage motifs", "Architects seeking locally crafted statement decor"],
+            "channels": ["Regional interior design studios", "Domestic hospitality/project tenders", f"{display_location} craft galleries & retail showrooms"],
+            "changes": [
+                f"Create a distinct brand/collection identity rooted respectfully in {display_location} stone, timber, or regional craft traditions.",
+                "Partner with vetted local artisan workshops for carving/finishing under shared quality QC standards.",
+            ],
+            "keep": [f"Keep brand reputation for master precision carving, finishing standards, and bespoke project execution intact."],
+            "alignment": f"Separates the authentic {origin_lbl} classic from a purpose-built regional collection — maximizing cultural resonance and avoiding sacred-iconography mixing.",
+            "ops": [f"Local artisan partner vetting in {display_location}", "Local raw material sourcing QA", "Shared design QC protocol"],
+            "risks": ["Partner quality-control consistency and longer artisan onboarding timeline", "Upfront local design R&D before volume orders"],
+            "validation": [f"Shortlist 2-3 regional artisan workshops near {display_location}, verify unit costs, and commission 2 pilot samples."],
+        },
+        {
+            "track_key": "COMPLEMENTARY_PRODUCTS",
+            "title": f"Build Complementary Display, Care & Architectural Accessory Line in {display_location}",
+            "scores": s_comp,
+            "suitability": SUITABILITY_RECOMMENDED,
+            "potential": "MODERATE",
+            "summary": (
+                f"Introduce lower-weight, higher-velocity complementary products around '{product_name}' — such as carved stone/timber pedestals, surface sealants & care kits, lighting-ready display plinths, bookends, or modular garden accents tailored to {display_location}."
+            ),
+            "segments": ["Existing stone/decor collectors", "Boutique home-decor retailers", "Garden & patio landscape designers"],
+            "channels": ["Specialty home-decor retail", "E-commerce marketplaces (lightweight SKUs)", "Design-studio upsell bundles"],
+            "changes": [f"Curate lightweight (<15 kg) accessory SKUs compatible with courier e-commerce fulfillment across {target_country}."],
+            "keep": ["Maintain consistent material finish matching the flagship sculptural line."],
+            "alignment": "Generates repeat customer traffic and dealer margins while reducing heavy-freight barrier for first-time buyers.",
+            "ops": ["Standardized multi-size packaging", "Marketplace listing & imagery"],
+            "risks": ["Lower average order value requires higher unit velocity to reach target revenue"],
+            "validation": [f"Bundle care/display accessories with pilot orders and test online conversion rates in {display_location}."],
+        },
+    ]
+
+    portfolio: List[Dict[str, Any]] = []
+    for raw in raw_tracks:
+        crit_map, composite = _scores(raw["scores"])
+        portfolio.append(
+            {
+                "track_key": raw["track_key"],
+                "title": raw["title"],
+                "rank": 1,
+                "composite_score": composite,
+                "suitability": raw["suitability"],
+                "evidence_confidence": ev_conf,
+                "commercial_opportunity_potential": raw["potential"],
+                "summary": raw["summary"],
+                "target_customer_segments": raw["segments"],
+                "recommended_channels": raw["channels"],
+                "what_to_change_or_build": raw["changes"],
+                "what_to_keep_intact": raw["keep"],
+                "cultural_and_craft_alignment": raw["alignment"],
+                "operational_requirements": raw["ops"],
+                "key_risks": raw["risks"],
+                "validation_steps": raw["validation"],
+                "criterion_breakdown": crit_map,
+            }
+        )
+    portfolio.sort(key=lambda x: (-x["composite_score"], x["track_key"]))
+    for idx, item in enumerate(portfolio, start=1):
+        item["rank"] = idx
+    return portfolio

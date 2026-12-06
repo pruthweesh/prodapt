@@ -112,6 +112,21 @@ def generate_structured_output(
         if cache_key and cache_key in _service_cache:
             cached = _service_cache[cache_key]
             if isinstance(cached, schema):
+                from ..llm import _last_llm_trace
+
+                _last_llm_trace.set(
+                    {
+                        "llm_attempted": True,
+                        "llm_succeeded": True,
+                        "llm_provider": "service_cache",
+                        "llm_model": "cached",
+                        "cached": True,
+                        "quota_exhausted": False,
+                        "daily_quota_exhausted": False,
+                        "fallback_used": False,
+                        "error_summary": None,
+                    }
+                )
                 return cached
 
     try:

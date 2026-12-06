@@ -210,10 +210,20 @@ def _build_product_input(
     additional: Dict[str, Any] = {}
     for extra_k in (
         "brand_name",
+        "company_name",
+        "origin_country",
+        "origin_location",
+        "wholesale_price",
         "package_size",
+        "dimensions",
+        "weight",
         "production_cost",
+        "production_capacity",
+        "minimum_order_quantity",
+        "lead_time",
         "distribution_model",
         "sales_channels",
+        "export_info",
         "market_positioning",
         "competitors",
         "ingredient_proportions",
@@ -229,6 +239,12 @@ def _build_product_input(
         additional["uploaded_product_images"] = image_notes[:6]
     if doc_notes:
         additional["uploaded_document_excerpts"] = doc_notes[:4]
+    if uc.get("commercial_financials"):
+        additional["commercial_financials"] = uc["commercial_financials"]
+    if uc.get("image_intelligence"):
+        additional["image_intelligence"] = uc["image_intelligence"]
+    if uc.get("extraction_manifest"):
+        additional["extraction_manifest"] = uc["extraction_manifest"]
     if uc.get("custom_attributes"):
         additional["custom_attributes"] = [
             {
@@ -264,6 +280,18 @@ def _build_product_input(
         if isinstance(attr, dict) and attr.get("name") and attr.get("value") is not None:
             custom_attr_strings.append(f"{attr['name']}: {attr['value']}")
 
+    manual_curr_flag = bool(meta.get("manual_currency") or getattr(product, "base_price", None) is not None)
+    resolved_price = getattr(product, "base_price", None) or _cf("base_price")
+    resolved_curr = (
+        getattr(product, "currency", None)
+        if manual_curr_flag and getattr(product, "currency", None)
+        else (_cf("currency") or getattr(product, "currency", None))
+    )
+
+    resolved_existing_market = existing_market
+    if not resolved_existing_market:
+        resolved_existing_market = _cf("origin_location") or _cf("origin_country")
+
     return {
         "product_id": str(product.id),
         "name": _cf("name") or product.name,
@@ -273,10 +301,10 @@ def _build_product_input(
         "product_type": product_type_val,
         "ingredients_or_materials": getattr(product, "ingredients_or_materials", None) or _cf("ingredients_or_materials"),
         "product_attributes": custom_attr_strings or None,
-        "current_selling_price": getattr(product, "base_price", None) or _cf("base_price"),
-        "currency": getattr(product, "currency", None) or _cf("currency"),
-        "existing_market": existing_market,
-        "packaging_details": _cf("packaging_materials") or _cf("package_size"),
+        "current_selling_price": resolved_price,
+        "currency": resolved_curr,
+        "existing_market": resolved_existing_market,
+        "packaging_details": _cf("packaging_materials") or _cf("package_size") or _cf("dimensions"),
         "current_target_audience": _cf("target_customers"),
         "manufacturing_or_sourcing": _cf("manufacturing_info"),
         "certifications": cert_raw if isinstance(cert_raw, list) else None,
@@ -350,11 +378,30 @@ def execute_pipeline(
         from ..services.product_context_service import build_unified_product_context
 
         job_meta = dict(job.pipeline_metadata or {})
-        selected_state = job_meta.get("target_state")
-        selected_city = job_meta.get("target_city")
-        selected_locations = list(
+        raw_selected_locations = list(
             getattr(job, "selected_locations", None) or job_meta.get("selected_locations") or []
         )
+        expansion_strategy = (
+            getattr(job, "expansion_strategy", None)
+            or job_meta.get("expansion_strategy")
+            or ("MANDATORY_TARGET_LOCATION" if job_meta.get("target_state") else "DISCOVER_BEST_MARKETS")
+        )
+        allow_ai_discovery = bool(job_meta.get("allow_ai_discovery", True))
+
+        if expansion_strategy == "DISCOVER_BEST_MARKETS":
+            # Strategy A discovers markets independently and must ignore leftover mandatory targets
+            selected_state = None
+            selected_city = None
+            selected_locations = [
+                {**loc, "is_mandatory": False}
+                for loc in raw_selected_locations
+                if isinstance(loc, dict) and not loc.get("is_mandatory")
+            ]
+        else:
+            selected_state = job_meta.get("target_state")
+            selected_city = job_meta.get("target_city")
+            selected_locations = raw_selected_locations
+
         unified_ctx = build_unified_product_context(
             db,
             product=product,
@@ -363,16 +410,16 @@ def execute_pipeline(
             include_external_research=False,
         )
         product_input = _build_product_input(product, unified_context=unified_ctx)
-        expansion_strategy = (
-            getattr(job, "expansion_strategy", None)
-            or job_meta.get("expansion_strategy")
-            or ("MANDATORY_TARGET_LOCATION" if selected_state else "DISCOVER_BEST_MARKETS")
-        )
-        allow_ai_discovery = bool(job_meta.get("allow_ai_discovery", True))
 
         target_locations: List[str] = []
         for loc in selected_locations:
-            st = (loc.get("state") or "").strip() if isinstance(loc, dict) else ""
+            if not isinstance(loc, dict):
+                continue
+            st = (
+                (loc.get("state") or "").strip()
+                or (loc.get("city") or "").strip()
+                or (loc.get("country") or "").strip()
+            )
             if st and st not in target_locations:
                 target_locations.append(st)
         if selected_state and selected_state not in target_locations:

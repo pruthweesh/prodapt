@@ -80,6 +80,9 @@ export function MarketExpansionPage() {
     setError(null)
     if (chosen === 'MANDATORY_TARGET_LOCATION' && locations.length > 0) {
       setLocations([{ ...locations[0], is_mandatory: true }])
+    } else if (chosen === 'DISCOVER_BEST_MARKETS') {
+      // Never carry over a mandatory Strategy B target into Strategy A discovery
+      setLocations((prev) => prev.filter((l) => !l.is_mandatory))
     }
   }
 
@@ -115,13 +118,17 @@ export function MarketExpansionPage() {
         selection_source: loc.selection_source || 'MANUAL',
       }))
 
-      const primaryLoc = payloadLocations[0] || null
+      const filteredLocations =
+        strategy === 'DISCOVER_BEST_MARKETS'
+          ? payloadLocations.filter((loc) => !loc.is_mandatory)
+          : payloadLocations
+      const primaryLoc = filteredLocations[0] || null
       const created = await startPipeline({
         product_id: selectedProductId,
         expansion_strategy: strategy,
-        selected_locations: payloadLocations.length > 0 ? payloadLocations : null,
-        target_state: primaryLoc?.state || null,
-        target_city: primaryLoc?.city || null,
+        selected_locations: filteredLocations.length > 0 ? filteredLocations : null,
+        target_state: strategy === 'DISCOVER_BEST_MARKETS' ? null : primaryLoc?.state || primaryLoc?.country || null,
+        target_city: strategy === 'DISCOVER_BEST_MARKETS' ? null : primaryLoc?.city || null,
         allow_ai_discovery: strategy === 'DISCOVER_BEST_MARKETS' ? allowAiDiscovery : false,
       })
       registerJob(created)

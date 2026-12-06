@@ -245,6 +245,40 @@ INDIA_STATE_CATALOG: List[Dict[str, Any]] = [
             {"name": "Vasco da Gama", "lat": 15.3982, "lon": 73.8113},
         ],
     },
+    {
+        "state": "Bihar",
+        "country": "India",
+        "lat": 25.5941,
+        "lon": 85.1376,
+        "bbox": (24.3, 27.5, 83.3, 88.3),
+        "cities": [
+            {"name": "Patna", "lat": 25.5941, "lon": 85.1376},
+            {"name": "Gaya", "lat": 24.7914, "lon": 85.0002},
+            {"name": "Muzaffarpur", "lat": 26.1209, "lon": 85.3647},
+        ],
+    },
+]
+
+INTERNATIONAL_LOCATION_CATALOG: List[Dict[str, Any]] = [
+    {"country": "Singapore", "state": None, "lat": 1.3521, "lon": 103.8198, "cities": [{"name": "Singapore", "lat": 1.3521, "lon": 103.8198}]},
+    {"country": "Japan", "state": "Kanto", "lat": 35.6762, "lon": 139.6503, "cities": [{"name": "Tokyo", "lat": 35.6762, "lon": 139.6503}, {"name": "Osaka", "lat": 34.6937, "lon": 135.5023}, {"name": "Kyoto", "lat": 35.0116, "lon": 135.7681}]},
+    {"country": "United States", "state": "New York", "lat": 40.7128, "lon": -74.0060, "cities": [{"name": "New York", "lat": 40.7128, "lon": -74.0060}, {"name": "Los Angeles", "lat": 34.0522, "lon": -118.2437}, {"name": "San Francisco", "lat": 37.7749, "lon": -122.4194}]},
+    {"country": "United Kingdom", "state": "England", "lat": 51.5072, "lon": -0.1276, "cities": [{"name": "London", "lat": 51.5072, "lon": -0.1276}, {"name": "Manchester", "lat": 53.4808, "lon": -2.2426}]},
+    {"country": "Germany", "state": "Berlin", "lat": 52.5200, "lon": 13.4050, "cities": [{"name": "Berlin", "lat": 52.5200, "lon": 13.4050}, {"name": "Munich", "lat": 48.1351, "lon": 11.5820}, {"name": "Hamburg", "lat": 53.5511, "lon": 9.9937}]},
+    {"country": "France", "state": "Ile-de-France", "lat": 48.8566, "lon": 2.3522, "cities": [{"name": "Paris", "lat": 48.8566, "lon": 2.3522}, {"name": "Lyon", "lat": 45.7640, "lon": 4.8357}]},
+    {"country": "United Arab Emirates", "state": "Dubai", "lat": 25.2048, "lon": 55.2708, "cities": [{"name": "Dubai", "lat": 25.2048, "lon": 55.2708}, {"name": "Abu Dhabi", "lat": 24.4539, "lon": 54.3773}]},
+    {"country": "Indonesia", "state": "Jakarta", "lat": -6.2088, "lon": 106.8456, "cities": [{"name": "Jakarta", "lat": -6.2088, "lon": 106.8456}, {"name": "Surabaya", "lat": -7.2575, "lon": 112.7521}]},
+    {"country": "Vietnam", "state": "Ho Chi Minh", "lat": 10.8231, "lon": 106.6297, "cities": [{"name": "Ho Chi Minh City", "lat": 10.8231, "lon": 106.6297}, {"name": "Hanoi", "lat": 21.0285, "lon": 105.8542}]},
+    {"country": "Thailand", "state": "Bangkok", "lat": 13.7563, "lon": 100.5018, "cities": [{"name": "Bangkok", "lat": 13.7563, "lon": 100.5018}, {"name": "Chiang Mai", "lat": 18.7883, "lon": 98.9853}]},
+    {"country": "Malaysia", "state": "Kuala Lumpur", "lat": 3.1390, "lon": 101.6869, "cities": [{"name": "Kuala Lumpur", "lat": 3.1390, "lon": 101.6869}, {"name": "Penang", "lat": 5.4141, "lon": 100.3288}]},
+    {"country": "South Korea", "state": "Seoul", "lat": 37.5665, "lon": 126.9780, "cities": [{"name": "Seoul", "lat": 37.5665, "lon": 126.9780}, {"name": "Busan", "lat": 35.1796, "lon": 129.0756}]},
+    {"country": "Taiwan", "state": "Taipei", "lat": 25.0330, "lon": 121.5654, "cities": [{"name": "Taipei", "lat": 25.0330, "lon": 121.5654}, {"name": "Taichung", "lat": 24.1477, "lon": 120.6736}]},
+    {"country": "Hong Kong", "state": "Hong Kong", "lat": 22.3193, "lon": 114.1694, "cities": [{"name": "Hong Kong", "lat": 22.3193, "lon": 114.1694}]},
+    {"country": "Australia", "state": "New South Wales", "lat": -33.8688, "lon": 151.2093, "cities": [{"name": "Sydney", "lat": -33.8688, "lon": 151.2093}, {"name": "Melbourne", "lat": -37.8136, "lon": 144.9631}]},
+    {"country": "Canada", "state": "Ontario", "lat": 43.6532, "lon": -79.3832, "cities": [{"name": "Toronto", "lat": 43.6532, "lon": -79.3832}, {"name": "Vancouver", "lat": 49.2827, "lon": -123.1207}]},
+    {"country": "Netherlands", "state": "North Holland", "lat": 52.3676, "lon": 4.9041, "cities": [{"name": "Amsterdam", "lat": 52.3676, "lon": 4.9041}, {"name": "Rotterdam", "lat": 51.9244, "lon": 4.4777}]},
+    {"country": "Italy", "state": "Lombardy", "lat": 45.4642, "lon": 9.1900, "cities": [{"name": "Milan", "lat": 45.4642, "lon": 9.1900}, {"name": "Rome", "lat": 41.9028, "lon": 12.4964}]},
+    {"country": "China", "state": "Fujian", "lat": 24.4798, "lon": 118.0894, "cities": [{"name": "Shanghai", "lat": 31.2304, "lon": 121.4737}, {"name": "Xiamen", "lat": 24.4798, "lon": 118.0894}, {"name": "Beijing", "lat": 39.9042, "lon": 116.4074}]},
 ]
 
 # Thread-safe Nominatim rate limiter (<= 1 req/sec) and coordinate response cache
@@ -275,14 +309,76 @@ def _is_nominatim_enabled() -> bool:
     return bool(settings.ENABLE_NOMINATIM_REVERSE_GEOCODING)
 
 
+def _forward_via_nominatim(query: str, *, limit: int = 5) -> List[Dict[str, Any]]:
+    """Query OSM Nominatim forward search for arbitrary global places (policy-throttled)."""
+    global _last_nominatim_call_ts
+    if not _is_nominatim_enabled() or not query or len(query.strip()) < 3:
+        return []
+    with _nominatim_lock:
+        now = time.monotonic()
+        elapsed = now - _last_nominatim_call_ts
+        if _last_nominatim_call_ts > 0.0 and elapsed < 1.05:
+            time.sleep(1.05 - elapsed)
+        _last_nominatim_call_ts = time.monotonic()
+        base_url = (os.getenv("NOMINATIM_BASE_URL") or settings.NOMINATIM_BASE_URL).rstrip("/")
+        user_agent = os.getenv("NOMINATIM_USER_AGENT") or settings.NOMINATIM_USER_AGENT
+        try:
+            with httpx.Client(timeout=4.0) as client:
+                resp = client.get(
+                    f"{base_url}/search",
+                    params={
+                        "q": query.strip(),
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "limit": limit,
+                    },
+                    headers={"User-Agent": user_agent, "Accept-Language": "en"},
+                )
+            if resp.status_code != 200:
+                return []
+            rows = resp.json()
+            if not isinstance(rows, list):
+                return []
+        except Exception:
+            return []
+
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        addr = row.get("address") if isinstance(row.get("address"), dict) else {}
+        country = addr.get("country")
+        state = addr.get("state") or addr.get("region")
+        city = addr.get("city") or addr.get("town") or addr.get("village")
+        try:
+            lat_f = float(row.get("lat"))
+            lon_f = float(row.get("lon"))
+        except (TypeError, ValueError):
+            continue
+        label = ", ".join(p for p in (city, state, country) if p) or str(row.get("display_name") or query)[:160]
+        out.append(
+            {
+                "label": label[:255],
+                "country": country,
+                "state": state,
+                "district": addr.get("county"),
+                "city": city,
+                "latitude": round(lat_f, 6),
+                "longitude": round(lon_f, 6),
+                "source": "nominatim_search",
+            }
+        )
+    return out
+
+
 def search_locations(query: str, *, limit: int = 8) -> Dict[str, Any]:
-    """Search Indian states and cities from the curated catalog with accurate city coordinates."""
+    """Search Indian states/cities and international markets worldwide (with optional OSM Nominatim fallback)."""
     cleaned = (query or "").strip().lower()
     matches: List[Dict[str, Any]] = []
 
     for entry in INDIA_STATE_CATALOG:
         st = entry["state"]
-        if not cleaned or cleaned in st.lower():
+        if not cleaned or cleaned in st.lower() or cleaned == "india":
             first_city = entry["cities"][0]["name"] if entry["cities"] else None
             matches.append(
                 {
@@ -312,6 +408,46 @@ def search_locations(query: str, *, limit: int = 8) -> Dict[str, Any]:
                     }
                 )
 
+    for entry in INTERNATIONAL_LOCATION_CATALOG:
+        country = entry["country"]
+        st = entry.get("state")
+        if not cleaned or cleaned in country.lower() or (st and cleaned in str(st).lower()):
+            first_city = entry["cities"][0]["name"] if entry["cities"] else None
+            matches.append(
+                {
+                    "label": country if not first_city else f"{first_city}, {country}",
+                    "country": country,
+                    "state": st or first_city,
+                    "district": None,
+                    "city": first_city,
+                    "latitude": entry["lat"],
+                    "longitude": entry["lon"],
+                    "source": "global_catalog",
+                }
+            )
+        for city_obj in entry["cities"]:
+            city_name = city_obj["name"]
+            if not cleaned or cleaned in city_name.lower() or cleaned in country.lower():
+                matches.append(
+                    {
+                        "label": f"{city_name}, {country}",
+                        "country": country,
+                        "state": st or city_name,
+                        "district": None,
+                        "city": city_name,
+                        "latitude": city_obj["lat"],
+                        "longitude": city_obj["lon"],
+                        "source": "global_catalog",
+                    }
+                )
+
+    provider = "catalog"
+    if cleaned and len(matches) < 3 and len(cleaned) >= 3:
+        nom_hits = _forward_via_nominatim(query, limit=limit)
+        if nom_hits:
+            matches.extend(nom_hits)
+            provider = "catalog+nominatim"
+
     deduped: List[Dict[str, Any]] = []
     seen = set()
     for item in matches:
@@ -324,7 +460,7 @@ def search_locations(query: str, *, limit: int = 8) -> Dict[str, Any]:
 
     return {
         "query": query,
-        "provider": "catalog",
+        "provider": provider,
         "results": deduped,
     }
 

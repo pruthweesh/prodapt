@@ -25,6 +25,7 @@ import {
   getProductAssetContentUrl,
   getProductProfile,
   previewProductAsset,
+  reprocessProductImages,
   runProductProfiler,
   updateProduct,
   uploadProductDocuments,
@@ -1507,6 +1508,137 @@ export function ProductProfilerPage() {
               ))}
             </div>
           )}
+
+          {profileSnapshot.image_intelligence &&
+            (profileSnapshot.image_intelligence.uploaded_images_count > 0 ||
+              profileSnapshot.image_intelligence.image_count > 0) && (
+              <div
+                data-testid="image-intelligence-panel"
+                className="mb-4 rounded-xl border border-[#DCE8E1] bg-[#F5FAF7] p-4 space-y-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#07372F]">
+                      Image Intelligence &amp; Document Reconciliation
+                    </div>
+                    <div className="text-[11px] text-[#64756D]">
+                      Provider: <span className="font-semibold text-[#172923]">{profileSnapshot.image_intelligence.processing_provider || 'none'}</span>
+                      {' · '}
+                      Model: <span className="font-semibold text-[#172923]">{profileSnapshot.image_intelligence.selected_vision_model || 'qwen3-vl:2b'}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge
+                      value={
+                        profileSnapshot.image_intelligence.processing_status ||
+                        profileSnapshot.image_intelligence.vision_status ||
+                        'VISION_UNAVAILABLE'
+                      }
+                    />
+                    {createdProduct?.id && typeof reprocessProductImages === 'function' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const updated = await reprocessProductImages(createdProduct.id)
+                            setProfileSnapshot(updated)
+                            addToast('Reprocessed product images.', 'info')
+                          } catch (err) {
+                            setUploadError(extractErrorMessage(err))
+                          }
+                        }}
+                        className="rounded-lg border border-[#B7DFCE] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#064B3C] hover:bg-[#E8F5EF]"
+                      >
+                        Reprocess Images
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <div className="rounded-lg border border-slate-200 bg-white p-2">
+                    <div className="text-[10px] text-slate-500">Uploaded Images</div>
+                    <div className="font-bold text-slate-900">
+                      {profileSnapshot.image_intelligence.uploaded_images_count ??
+                        profileSnapshot.image_intelligence.image_count ??
+                        0}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-2">
+                    <div className="text-[10px] text-slate-500">Views Detected</div>
+                    <div className="font-bold text-slate-900">
+                      {profileSnapshot.image_intelligence.views_detected ??
+                        profileSnapshot.image_intelligence.total_detected_views ??
+                        0}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2">
+                    <div className="text-[10px] text-emerald-700">Successfully Analyzed</div>
+                    <div className="font-bold text-emerald-900">
+                      {profileSnapshot.image_intelligence.views_succeeded ?? 0}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-2">
+                    <div className="text-[10px] text-amber-700">Partially Analyzed</div>
+                    <div className="font-bold text-amber-900">
+                      {profileSnapshot.image_intelligence.views_partially_analyzed ?? 0}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-2">
+                    <div className="text-[10px] text-rose-700">Failed Views</div>
+                    <div className="font-bold text-rose-900">
+                      {profileSnapshot.image_intelligence.views_failed ?? 0}
+                    </div>
+                  </div>
+                </div>
+
+                {Array.isArray(profileSnapshot.image_intelligence.visually_observed_attributes) &&
+                  profileSnapshot.image_intelligence.visually_observed_attributes.length > 0 && (
+                    <div>
+                      <div className="font-semibold text-[#07372F]">Direct Visual Observations</div>
+                      <ul className="mt-1 list-disc pl-4 space-y-0.5 text-slate-700">
+                        {profileSnapshot.image_intelligence.visually_observed_attributes.slice(0, 6).map((obs, idx) => (
+                          <li key={idx}>{obs}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                {Array.isArray(profileSnapshot.image_intelligence.unverified_observations) &&
+                  profileSnapshot.image_intelligence.unverified_observations.length > 0 && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-900">
+                      <div className="font-semibold">Unverified Observations &amp; Model Inferences</div>
+                      <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                        {profileSnapshot.image_intelligence.unverified_observations.slice(0, 5).map((u, idx) => (
+                          <li key={idx}>{u}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                {Array.isArray(profileSnapshot.image_intelligence.document_discrepancies) &&
+                  profileSnapshot.image_intelligence.document_discrepancies.length > 0 && (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-rose-900">
+                      <div className="font-semibold">Document / Image Discrepancies Requiring Clarification</div>
+                      <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                        {profileSnapshot.image_intelligence.document_discrepancies.map((d, idx) => (
+                          <li key={idx}>
+                            <span className="font-semibold">{d.dimension}:</span> {d.clarification}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                {Array.isArray(profileSnapshot.image_intelligence.visual_limitations) &&
+                  profileSnapshot.image_intelligence.visual_limitations.length > 0 && (
+                    <div className="text-[11px] text-[#64756D]">
+                      <span className="font-semibold">Visual Limitations:</span>{' '}
+                      {profileSnapshot.image_intelligence.visual_limitations.slice(0, 3).join(' ')}
+                    </div>
+                  )}
+              </div>
+            )}
 
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse text-left text-xs">

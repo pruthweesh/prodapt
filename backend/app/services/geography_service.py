@@ -101,6 +101,16 @@ COUNTRY_DEFAULT_CITIES: Dict[str, List[str]] = {
     "Netherlands": ["Amsterdam", "Rotterdam"],
     "Saudi Arabia": ["Riyadh", "Jeddah"],
     "China": ["Shanghai", "Beijing", "Shenzhen"],
+    "Taiwan": ["Taipei", "Taichung"],
+    "Hong Kong": ["Hong Kong"],
+    "Italy": ["Milan", "Rome", "Florence"],
+    "Spain": ["Madrid", "Barcelona"],
+    "Switzerland": ["Zurich", "Geneva"],
+    "New Zealand": ["Auckland", "Wellington"],
+    "Brazil": ["Sao Paulo", "Rio de Janeiro"],
+    "Mexico": ["Mexico City", "Guadalajara"],
+    "Norway": ["Oslo", "Bergen"],
+    "Sweden": ["Stockholm", "Gothenburg"],
 }
 
 COUNTRY_ALIASES: Dict[str, str] = {
@@ -131,6 +141,14 @@ COUNTRY_ALIASES: Dict[str, str] = {
     "saudi arabia": "Saudi Arabia",
     "china": "China",
     "taiwan": "Taiwan",
+    "hong kong": "Hong Kong",
+    "italy": "Italy",
+    "spain": "Spain",
+    "switzerland": "Switzerland",
+    "new zealand": "New Zealand",
+    "brazil": "Brazil",
+    "norway": "Norway",
+    "sweden": "Sweden",
     "morocco": "Morocco",
     "estonia": "Estonia",
     "ethiopia": "Ethiopia",
@@ -155,6 +173,12 @@ COUNTRY_DEFAULT_LANGUAGE: Dict[str, str] = {
     "South Korea": "Korean",
     "Australia": "English",
     "Canada": "English and French",
+    "Taiwan": "Traditional Chinese (Mandarin)",
+    "Hong Kong": "Cantonese, English, and Mandarin",
+    "Italy": "Italian",
+    "Spain": "Spanish",
+    "Switzerland": "German, French, and Italian",
+    "New Zealand": "English",
 }
 
 COUNTRY_CURRENCY: Dict[str, str] = {
@@ -162,12 +186,16 @@ COUNTRY_CURRENCY: Dict[str, str] = {
     "Japan": "JPY",
     "France": "EUR",
     "Germany": "EUR",
+    "Italy": "EUR",
+    "Spain": "EUR",
     "Estonia": "EUR",
     "Finland": "EUR",
     "Netherlands": "EUR",
+    "Switzerland": "CHF",
     "Indonesia": "IDR",
     "Singapore": "SGD",
     "United Arab Emirates": "AED",
+    "Saudi Arabia": "SAR",
     "United Kingdom": "GBP",
     "United States": "USD",
     "Malaysia": "MYR",
@@ -175,7 +203,10 @@ COUNTRY_CURRENCY: Dict[str, str] = {
     "Thailand": "THB",
     "Philippines": "PHP",
     "South Korea": "KRW",
+    "Taiwan": "TWD",
+    "Hong Kong": "HKD",
     "Australia": "AUD",
+    "New Zealand": "NZD",
     "Canada": "CAD",
     "China": "CNY",
 }
@@ -298,17 +329,27 @@ def extract_origin_country(
     if existing_markets:
         candidates.extend(str(m) for m in existing_markets if m)
     if isinstance(additional_info, dict):
-        for key in ("origin", "origin_country", "country_of_origin", "current_market"):
+        for key in (
+            "origin",
+            "origin_country",
+            "origin_location",
+            "country_of_origin",
+            "current_market",
+            "manufacturer_location",
+            "company_location",
+            "factory_location",
+            "export_info",
+            "company_name",
+        ):
             val = additional_info.get(key)
             if val:
                 candidates.append(str(val))
     if description:
-        m = re.search(
-            r"\b(?:origin|made in|crafted in|manufactured in|based in|from|operating in)\s+([A-Za-z ,]{2,45})",
+        for m in re.finditer(
+            r"\b(?:origin(?:_location|_country)?|made in|crafted in|manufactured in|based in|shipped from|from|operating in)[:\s]+([A-Za-z0-9 ,.-]{2,80})",
             description,
             re.IGNORECASE,
-        )
-        if m:
+        ):
             candidates.append(m.group(1))
     for item in candidates:
         norm = normalize_country_name(item)
@@ -344,16 +385,16 @@ def suggest_international_candidate_markets(
         pool = ["Germany", "France", "United Kingdom", "Netherlands"]
     else:
         domain_pools: Dict[str, List[str]] = {
-            "handcrafted_art_and_decor": ["United States", "Singapore", "Japan", "United Kingdom", "United Arab Emirates", "India", "Germany"],
-            "food_and_beverages": ["United Arab Emirates", "Singapore", "United Kingdom", "United States", "Japan", "Germany", "India"],
-            "furniture": ["United States", "United Kingdom", "United Arab Emirates", "India", "Singapore", "Germany", "Australia"],
-            "clothing_and_fashion": ["Japan", "United States", "United Kingdom", "India", "Singapore", "Germany"],
-            "electronics": ["India", "Indonesia", "Vietnam", "Malaysia", "Singapore", "Philippines", "United Arab Emirates"],
+            "handcrafted_art_and_decor": ["Singapore", "Japan", "United States", "United Kingdom", "Germany", "United Arab Emirates", "Australia"],
+            "food_and_beverages": ["United Arab Emirates", "Singapore", "United Kingdom", "United States", "Japan", "Germany", "Australia"],
+            "furniture": ["United States", "United Kingdom", "United Arab Emirates", "Singapore", "Germany", "Australia", "Japan"],
+            "clothing_and_fashion": ["Japan", "United States", "United Kingdom", "Singapore", "Germany", "France", "Australia"],
+            "electronics": ["Indonesia", "Vietnam", "Malaysia", "Singapore", "Philippines", "United Arab Emirates", "Germany"],
             "beauty_and_personal_care": ["France", "United Kingdom", "United States", "United Arab Emirates", "Singapore", "Japan"],
-            "software_and_digital": ["Singapore", "Indonesia", "Malaysia", "Philippines", "Vietnam", "India", "United Kingdom"],
-            "industrial_products": ["India", "Indonesia", "Vietnam", "United States", "United Arab Emirates", "Malaysia"],
-            "sports_and_outdoor": ["India", "United States", "Germany", "Japan", "United Kingdom", "Canada"],
-            "educational_products": ["India", "Singapore", "United Kingdom", "United Arab Emirates", "United States", "Malaysia"],
+            "software_and_digital": ["Singapore", "Indonesia", "Malaysia", "Philippines", "Vietnam", "United Kingdom", "United States"],
+            "industrial_products": ["Indonesia", "Vietnam", "United States", "United Arab Emirates", "Malaysia", "Germany", "Singapore"],
+            "sports_and_outdoor": ["United States", "Germany", "Japan", "United Kingdom", "Canada", "Australia"],
+            "educational_products": ["Singapore", "United Kingdom", "United Arab Emirates", "United States", "Malaysia", "Australia"],
         }
         pool = domain_pools.get(
             domain_key,

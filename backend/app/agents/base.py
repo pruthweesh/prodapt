@@ -99,10 +99,13 @@ class AgentExecutionProvenance(BaseModel):
     """Standardized execution provenance & reliability separation across all 10 agents."""
 
     execution_mode: ExecutionProvenanceMode
+    provenance_status: str = "DETERMINISTIC_FALLBACK"  # LIVE_AI_GENERATED | CACHED_AI_GENERATED | DETERMINISTIC_FALLBACK | INSUFFICIENT_EVIDENCE | PROVIDER_QUOTA_EXHAUSTED
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None
     llm_attempted: bool = False
     llm_succeeded: bool = False
+    cached_ai_used: bool = False
+    provider_quota_exhausted: bool = False
     fallback_used: bool = False
     fallback_reason: Optional[str] = None
     external_research_used: bool = False
@@ -713,6 +716,25 @@ def build_agent_execution_provenance(
     else:
         prov_mode = ExecutionProvenanceMode.DETERMINISTIC_FALLBACK
 
+    quota_exhausted = bool(trace.get("quota_exhausted") or trace.get("daily_quota_exhausted"))
+    cached_ai_used = bool(trace.get("cached")) and llm_succeeded
+    if not quota_exhausted and reason:
+        rlow = str(reason).lower()
+        quota_exhausted = any(tok in rlow for tok in ("quota", "429", "rate limit", "rate_limit", "resource_exhausted", "cooldown"))
+
+    if execution_mode == AgentExecutionMode.INSUFFICIENT_EVIDENCE and not quota_exhausted:
+        prov_status = "INSUFFICIENT_EVIDENCE"
+    elif quota_exhausted and not llm_succeeded:
+        prov_status = "PROVIDER_QUOTA_EXHAUSTED"
+    elif cached_ai_used:
+        prov_status = "CACHED_AI_GENERATED"
+    elif llm_succeeded:
+        prov_status = "LIVE_AI_GENERATED"
+    elif execution_mode == AgentExecutionMode.INSUFFICIENT_EVIDENCE:
+        prov_status = "INSUFFICIENT_EVIDENCE"
+    else:
+        prov_status = "DETERMINISTIC_FALLBACK"
+
     # Separated Concept 1: source_quality (HIGH | MEDIUM | LOW | UNVERIFIED)
     if total_sources == 0:
         source_quality = "UNVERIFIED"
@@ -752,10 +774,13 @@ def build_agent_execution_provenance(
 
     return AgentExecutionProvenance(
         execution_mode=prov_mode,
+        provenance_status=prov_status,
         llm_provider=llm_provider,
         llm_model=llm_model,
         llm_attempted=llm_attempted,
         llm_succeeded=llm_succeeded,
+        cached_ai_used=cached_ai_used,
+        provider_quota_exhausted=quota_exhausted and not llm_succeeded,
         fallback_used=fallback_used,
         fallback_reason=reason,
         external_research_used=bool(ext.get("status") == "OK" and len(ext_sources) > 0),
@@ -938,7 +963,7 @@ def invoke_agent_llm(
             prompt=prompt,
             schema=schema,
             system=system_prompt,
-            use_cache=False,
+            use_cache=None,
         )
         validated = result if isinstance(result, schema) else schema.model_validate(result)
         trace = llm_service.get_last_llm_invocation_trace() or {}
@@ -948,6 +973,9 @@ def invoke_agent_llm(
                 "llm_succeeded": True,
                 "llm_provider": trace.get("llm_provider"),
                 "llm_model": trace.get("llm_model"),
+                "cached": bool(trace.get("cached", False)),
+                "quota_exhausted": bool(trace.get("quota_exhausted", False)),
+                "daily_quota_exhausted": bool(trace.get("daily_quota_exhausted", False)),
                 "fallback_used": bool(trace.get("fallback_used", False)),
                 "error_summary": trace.get("error_summary"),
             }
@@ -955,18 +983,32 @@ def invoke_agent_llm(
         return validated, None
     except (LLMServiceError, ValidationError, ValueError, TypeError) as exc:
         trace = llm_service.get_last_llm_invocation_trace() or {}
+        quota_flag = bool(
+            trace.get("quota_exhausted")
+            or trace.get("daily_quota_exhausted")
+            or "quota" in str(exc).lower()
+            or "daily limit" in str(exc).lower()
+        )
+        err_sum = trace.get("error_summary") or str(exc) or "LLM provider unavailable or returned invalid structured output."
+        if quota_flag:
+            reason_msg = f"Provider quota exhausted ({err_sum[:140]})."
+        else:
+            reason_msg = "LLM provider unavailable or returned invalid structured output."
         _LAST_AGENT_LLM_TRACE.set(
             {
                 "llm_attempted": True,
                 "llm_succeeded": False,
                 "llm_provider": trace.get("llm_provider"),
                 "llm_model": trace.get("llm_model"),
+                "cached": False,
+                "quota_exhausted": quota_flag,
+                "daily_quota_exhausted": bool(trace.get("daily_quota_exhausted", False)),
                 "fallback_used": True,
-                "error_summary": trace.get("error_summary") or "LLM provider unavailable or returned invalid structured output.",
+                "error_summary": err_sum,
             }
         )
         logger.warning("Agent LLM invocation fell back (%s): %s", schema.__name__, type(exc).__name__)
-        return None, "LLM provider unavailable or returned invalid structured output."
+        return None, reason_msg
     except Exception as exc:
         _LAST_AGENT_LLM_TRACE.set(
             {

@@ -248,6 +248,8 @@ def run_geo_intelligence(
         "display_location": display_location,
         "latitude": payload.latitude,
         "longitude": payload.longitude,
+        "coordinate_source": "USER_EXACT_COORDINATES" if coords_available else "UNAVAILABLE",
+        "coordinates_verified": bool(coords_available),
     }
 
     ext_block, ext_meta = collect_external_web_evidence(
@@ -347,6 +349,7 @@ def run_geo_intelligence(
         product_name=prod["name"],
         category=prod["category"],
         location=display_location,
+        country=target_country,
         product_profile=payload.product_profile,
         warnings=warnings,
         precollected_external=(ext_block, ext_meta),

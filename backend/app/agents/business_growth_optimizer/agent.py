@@ -44,9 +44,14 @@ from .schemas import (
     BusinessGrowthOptimizerOutput,
     DistributionChannelRecommendation,
     LaunchReadinessLevel,
+    OpportunityTrackOption,
     RecommendationDetail,
 )
-from .scoring import build_channel_pricing_recommendations, compute_profitability_and_breakeven
+from .scoring import (
+    build_channel_pricing_recommendations,
+    build_landed_cost_model,
+    compute_profitability_and_breakeven,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +111,25 @@ def _to_chunk_read(item: RetrievedChunk) -> RetrievedChunkRead:
 
 
 def _resolve_product(db: Session, payload: BusinessGrowthOptimizerInput) -> Dict[str, Any]:
+    db_product: Optional[Product] = None
+    if payload.product_id is not None:
+        db_product = db.query(Product).filter(Product.id == payload.product_id).first()
+        if db_product is None and payload.product_profile is None:
+            raise AgentNotFoundError(f"Product {payload.product_id} not found.")
+    curr_val = payload.currency
+    if db_product is not None and payload.currency == "INR":
+        meta_curr_locked = bool(
+            isinstance(db_product.product_metadata, dict) and db_product.product_metadata.get("manual_currency")
+        )
+        confirmed_curr = (
+            (db_product.confirmed_profile or {}).get("fields", {}).get("currency", {}).get("value")
+            if isinstance(db_product.confirmed_profile, dict)
+            else None
+        )
+        if not meta_curr_locked and confirmed_curr:
+            curr_val = str(confirmed_curr)
+        elif db_product.currency and db_product.currency != "INR":
+            curr_val = db_product.currency
     if payload.product_profile is not None:
         pp = payload.product_profile.product_profile
         raw_ing = payload.product_profile.ingredients_and_materials.value
@@ -119,6 +143,11 @@ def _resolve_product(db: Session, payload: BusinessGrowthOptimizerInput) -> Dict
         if not name or not category:
             raise AgentValidationError("Product name and category are required.")
         selling_price = payload.current_selling_price if payload.current_selling_price is not None else pp.selling_price
+        resolved_curr = (
+            pp.currency
+            if (pp.currency and (curr_val == "INR" and not (db_product and isinstance(db_product.product_metadata, dict) and db_product.product_metadata.get("manual_currency"))))
+            else (curr_val or pp.currency or "INR")
+        )
         return {
             "name": name,
             "category": category,
@@ -126,12 +155,17 @@ def _resolve_product(db: Session, payload: BusinessGrowthOptimizerInput) -> Dict
             "description": payload.product_description or pp.description,
             "ingredients": payload.ingredients_or_materials if payload.ingredients_or_materials is not None else ingredients,
             "selling_price": selling_price,
-            "currency": payload.currency or (pp.currency or "INR"),
+            "wholesale_price": (db_product.product_metadata or {}).get("wholesale_price") if (db_product and isinstance(db_product.product_metadata, dict)) else None,
+            "manufacturing_cost": (db_product.product_metadata or {}).get("production_cost") or (db_product.product_metadata or {}).get("manufacturing_cost") if (db_product and isinstance(db_product.product_metadata, dict)) else None,
+            "dimensions": (db_product.product_metadata or {}).get("dimensions") if (db_product and isinstance(db_product.product_metadata, dict)) else None,
+            "weight": (db_product.product_metadata or {}).get("weight") if (db_product and isinstance(db_product.product_metadata, dict)) else None,
+            "additional_info": dict(getattr(pp, "additional_info", None) or (db_product.product_metadata or {}) if db_product and isinstance(db_product.product_metadata, dict) else {}),
+            "currency": resolved_curr,
+            "current_market": payload.current_market or pp.existing_market,
             "audience": payload.target_audience,
         }
 
-    db_product: Optional[Product] = None
-    if payload.product_id is not None:
+    if db_product is None and payload.product_id is not None:
         db_product = db.query(Product).filter(Product.id == payload.product_id).first()
         if db_product is None:
             raise AgentNotFoundError(f"Product {payload.product_id} not found.")
@@ -150,6 +184,7 @@ def _resolve_product(db: Session, payload: BusinessGrowthOptimizerInput) -> Dict
     if selling_price is None and db_product is not None and db_product.base_price is not None:
         selling_price = db_product.base_price
 
+    meta_dict = dict(db_product.product_metadata or {}) if (db_product and isinstance(db_product.product_metadata, dict)) else {}
     return {
         "name": name,
         "category": category,
@@ -157,7 +192,13 @@ def _resolve_product(db: Session, payload: BusinessGrowthOptimizerInput) -> Dict
         "description": payload.product_description or (db_product.description if db_product else None),
         "ingredients": payload.ingredients_or_materials if payload.ingredients_or_materials is not None else (db_product.ingredients_or_materials if db_product else None),
         "selling_price": selling_price,
-        "currency": payload.currency,
+        "wholesale_price": meta_dict.get("wholesale_price"),
+        "manufacturing_cost": meta_dict.get("production_cost") or meta_dict.get("manufacturing_cost"),
+        "dimensions": meta_dict.get("dimensions"),
+        "weight": meta_dict.get("weight"),
+        "additional_info": meta_dict,
+        "currency": curr_val,
+        "current_market": payload.current_market or (", ".join(db_product.current_markets) if db_product and db_product.current_markets else None),
         "audience": payload.target_audience,
     }
 
@@ -189,17 +230,53 @@ def run_business_growth_optimizer(
         product_type=prod["product_type"],
         product_name=prod["name"],
     )
-    from ...services.geography_service import extract_origin_country, infer_target_country
+    from ...services.geography_service import (
+        extract_origin_country,
+        infer_target_country,
+        resolve_local_currency,
+    )
     from ...services.product_domain_service import (
         DISPOSITION_CHANGE,
         DISPOSITION_KEEP,
         DISPOSITION_OPTIONAL,
         SUITABILITY_RECOMMENDED,
         build_strategy_b_adaptation_proposal,
+        build_strategy_b_opportunity_portfolio,
+        build_strategy_b_value_discovery,
         classify_product_domain,
         evaluate_distribution_channels,
         validate_and_synthesize_recommendations,
     )
+    from decimal import Decimal, InvalidOperation
+
+    uc_early: Optional[Dict[str, Any]] = None
+    if payload.product_id is not None:
+        from ..base import get_unified_product_context_for_agent
+
+        uc_early = get_unified_product_context_for_agent(db, product_id=payload.product_id, job_id=payload.job_id)
+
+    def _to_dec(val: Any) -> Optional[Decimal]:
+        if val is None or val == "":
+            return None
+        try:
+            return Decimal(str(val).replace(",", "").strip())
+        except (InvalidOperation, ValueError):
+            return None
+
+    comm_fin = (uc_early or {}).get("commercial_financials") or {}
+    conf_early = (uc_early or {}).get("confirmed_facts") or {}
+    extra_ctx = payload.additional_context or {}
+
+    eff_manufacturing_cost = (
+        payload.manufacturing_cost
+        if payload.manufacturing_cost is not None
+        else (_to_dec(comm_fin.get("manufacturing_cost")) or _to_dec(prod.get("manufacturing_cost")))
+    )
+    eff_wholesale_price = _to_dec(extra_ctx.get("wholesale_price")) or _to_dec(comm_fin.get("wholesale_price")) or _to_dec(prod.get("wholesale_price"))
+    if prod.get("selling_price") is None and comm_fin.get("selling_price") is not None:
+        prod["selling_price"] = _to_dec(comm_fin.get("selling_price"))
+    if (not prod.get("currency") or prod["currency"] == "INR") and comm_fin.get("currency") and str(comm_fin.get("currency")).upper() != "INR":
+        prod["currency"] = str(comm_fin["currency"]).upper()
 
     domain_spec = classify_product_domain(
         product_name=prod["name"],
@@ -210,9 +287,15 @@ def run_business_growth_optimizer(
     )
     state, city, display_location = _resolve_location(payload)
     target_country = infer_target_country(display_location, state=state)
+    merged_add_info = dict(prod.get("additional_info") or {})
+    if isinstance(conf_early, dict):
+        for k, v in conf_early.items():
+            if v is not None and k not in merged_add_info:
+                merged_add_info[k] = v
     origin_country = extract_origin_country(
         existing_markets=[prod["current_market"]] if prod.get("current_market") else None,
         description=prod.get("description"),
+        additional_info=merged_add_info,
     )
 
     warnings: List[str] = []
@@ -247,15 +330,29 @@ def run_business_growth_optimizer(
     citation_by_chunk = {c.chunk_id: c.id for c in evidence.citations if c.chunk_id is not None}
     first_chunk_id = evidence.all_chunks[0].chunk_id if evidence.all_chunks else None
 
-    # 1. Deterministic unit economics & break-even
+    # 1. Deterministic unit economics & break-even + transparent landed-cost model
     profitability, break_even, scenarios = compute_profitability_and_breakeven(
         currency=prod["currency"],
         selling_price=prod["selling_price"],
-        manufacturing_cost=payload.manufacturing_cost,
+        manufacturing_cost=eff_manufacturing_cost,
         packaging_cost=payload.packaging_cost,
         distribution_cost=payload.distribution_cost,
         marketing_cost_per_unit=payload.marketing_cost_per_unit,
         fixed_costs=payload.fixed_costs,
+    )
+    target_curr = resolve_local_currency(display_location, target_country=target_country, fallback=prod["currency"])
+    is_cross_border = bool(origin_country and origin_country.lower() != target_country.lower())
+    landed_cost = build_landed_cost_model(
+        source_currency=prod["currency"],
+        target_currency=target_curr,
+        manufacturing_cost=eff_manufacturing_cost,
+        wholesale_price=eff_wholesale_price,
+        retail_price=prod["selling_price"],
+        packaging_cost=payload.packaging_cost,
+        distribution_cost=payload.distribution_cost,
+        marketing_cost_per_unit=payload.marketing_cost_per_unit,
+        is_cross_border=is_cross_border,
+        domain_key=domain_spec.domain_key,
     )
     missing_info.extend(profitability.missing_inputs)
 
@@ -586,7 +683,12 @@ def run_business_growth_optimizer(
         "currency": prod.get("currency"),
     }
     layered_intel: Optional[Dict[str, Any]] = None
-    if payload.product_id is not None:
+    if uc_early is not None:
+        confirmed_snapshot.update(uc_early.get("confirmed_facts") or {})
+        from ...services.product_domain_service import build_layered_product_intelligence
+
+        layered_intel = build_layered_product_intelligence(uc_early)
+    elif payload.product_id is not None:
         from ..base import get_unified_product_context_for_agent
         from ...services.product_domain_service import build_layered_product_intelligence
 
@@ -668,8 +770,57 @@ def run_business_growth_optimizer(
         materials_or_ingredients=prod.get("ingredients"),
         selling_price=float(prod["selling_price"]) if prod.get("selling_price") is not None else None,
         currency=prod["currency"],
-        has_manufacturing_cost=payload.manufacturing_cost is not None,
+        has_manufacturing_cost=eff_manufacturing_cost is not None,
     )
+    weight_text = str(
+        extra_ctx.get("weight")
+        or comm_fin.get("weight")
+        or prod.get("weight")
+        or merged_add_info.get("weight")
+        or ""
+    ).strip() or None
+    dims_text = str(
+        extra_ctx.get("dimensions")
+        or comm_fin.get("dimensions")
+        or prod.get("dimensions")
+        or merged_add_info.get("dimensions")
+        or ""
+    ).strip() or None
+    cult_summary = (
+        payload.cultural_analysis.executive_summary
+        if payload.cultural_analysis is not None and hasattr(payload.cultural_analysis, "executive_summary")
+        else None
+    )
+    geo_summary = (
+        getattr(payload.geo_output, "logistics_infrastructure_summary", None)
+        if payload.geo_output is not None
+        else None
+    )
+    value_discovery = build_strategy_b_value_discovery(
+        domain=domain_spec,
+        display_location=display_location,
+        origin_country=origin_country,
+        external_sources=ext_sources_raw,
+        cultural_summary=cult_summary,
+        geo_summary=geo_summary,
+    )
+    raw_portfolio = build_strategy_b_opportunity_portfolio(
+        domain=domain_spec,
+        product_name=prod["name"],
+        product_category=prod["category"],
+        display_location=display_location,
+        origin_country=origin_country,
+        materials_or_ingredients=prod.get("ingredients"),
+        weight_text=weight_text,
+        dimensions_text=dims_text,
+        selling_price=float(prod["selling_price"]) if prod.get("selling_price") is not None else None,
+        manufacturing_cost=float(eff_manufacturing_cost) if eff_manufacturing_cost is not None else None,
+        currency=prod["currency"],
+        has_kb_evidence=bool(evidence.all_chunks),
+        external_source_count=len(ext_sources_raw or []),
+        cultural_barriers=cultural_barriers,
+    )
+    opportunity_portfolio = [OpportunityTrackOption(**row) for row in raw_portfolio]
 
     duration_ms = timer.elapsed_ms()
     output = BusinessGrowthOptimizerOutput(
@@ -691,6 +842,12 @@ def run_business_growth_optimizer(
         competitor_price_comparisons=comp_comparisons,
         financial_analysis={
             "currency": prod["currency"],
+            "target_currency": target_curr,
+            "wholesale_price": str(eff_wholesale_price) if eff_wholesale_price is not None else None,
+            "domestic_wholesale_spread": str(landed_cost.domestic_wholesale_spread) if landed_cost.domestic_wholesale_spread is not None else None,
+            "domestic_retail_spread": str(landed_cost.domestic_retail_spread) if landed_cost.domestic_retail_spread is not None else None,
+            "export_net_margin_verified": landed_cost.export_net_margin_verified,
+            "unverified_landed_cost_components": landed_cost.unverified_cost_count,
             "profitability_available": profitability.available,
             "break_even_available": break_even.available,
             "scenarios_are_illustrative": True,
@@ -713,6 +870,9 @@ def run_business_growth_optimizer(
         cross_agent_conflicts=synthesis_result["cross_agent_conflicts"],
         layered_product_intelligence=layered_intel,
         strategy_b_adaptation_proposal=strategy_b_proposal,
+        strategy_b_value_discovery=value_discovery,
+        strategy_b_opportunity_portfolio=opportunity_portfolio,
+        landed_cost_model=landed_cost,
         assumptions=assumptions,
         missing_information=missing_info,
         evidence=ProfilerEvidenceSummary(

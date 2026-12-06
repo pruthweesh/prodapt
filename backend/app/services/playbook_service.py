@@ -209,6 +209,7 @@ def _collect_agent_provenance_summary(
         if not prov and exec_meta:
             prov = _as_dict(exec_meta.get("execution_provenance"))
         mode = _str(prov.get("execution_mode") or exec_meta.get("execution_mode"), "UNKNOWN")
+        prov_status = prov.get("provenance_status")
         fb_used = bool(prov.get("fallback_used", mode == "DETERMINISTIC_FALLBACK"))
         llm_ok = bool(prov.get("llm_succeeded", exec_meta.get("llm_used", False)))
         if fb_used:
@@ -217,6 +218,7 @@ def _collect_agent_provenance_summary(
             llm_agents.append(agent_name)
         agent_prov[agent_name] = {
             "execution_mode": mode,
+            "provenance_status": prov_status,
             "llm_provider": prov.get("llm_provider"),
             "llm_model": prov.get("llm_model"),
             "fallback_used": fb_used,
@@ -247,14 +249,20 @@ def _resolve_target_location(
     outputs: Dict[str, Dict[str, Any]],
 ) -> Optional[str]:
     meta = _as_dict(job.pipeline_metadata)
-    if meta.get("target_city") and meta.get("target_state"):
-        return f"{meta['target_city']}, {meta['target_state']}"
-    if meta.get("target_state"):
-        return str(meta["target_state"])
+    strategy = getattr(job, "expansion_strategy", None) or meta.get("expansion_strategy")
+    if strategy != "DISCOVER_BEST_MARKETS":
+        if meta.get("target_city") and meta.get("target_state"):
+            return f"{meta['target_city']}, {meta['target_state']}"
+        if meta.get("target_state"):
+            return str(meta["target_state"])
     loc_out = outputs.get("location_recommender", {})
     recs = _as_list(loc_out.get("recommendations"))
     if recs and isinstance(recs[0], dict) and recs[0].get("location"):
-        return str(recs[0]["location"])
+        loc = str(recs[0]["location"])
+        country = str(recs[0].get("country") or "").strip()
+        if country and country.lower() not in loc.lower():
+            return f"{loc}, {country}"
+        return loc
     for key in ("cultural_analyst", "geo_intelligence", "business_growth_optimizer", "risk_simulator"):
         loc = outputs.get(key, {}).get("target_location")
         if loc:
@@ -349,6 +357,45 @@ def _build_sections(
 
     # 2. Product Overview
     pp_profile = _as_dict(pp.get("product_profile"))
+    prod_meta = _as_dict(product.product_metadata)
+    comm_fin = _as_dict(_as_dict(bg.get("layered_product_intelligence")).get("commercial_financials"))
+    confirmed_fields = _as_dict(_as_dict(product.confirmed_profile).get("fields"))
+
+    eff_currency = (
+        comm_fin.get("currency")
+        or pp_profile.get("currency")
+        or _as_dict(confirmed_fields.get("currency")).get("value")
+        or prod_meta.get("extracted_currency")
+        or product.currency
+        or "INR"
+    )
+    eff_base_price = (
+        product.base_price
+        if product.base_price is not None
+        else (
+            comm_fin.get("selling_price")
+            if comm_fin.get("selling_price") is not None
+            else (
+                pp_profile.get("selling_price")
+                if pp_profile.get("selling_price") is not None
+                else _as_dict(confirmed_fields.get("base_price")).get("value")
+            )
+        )
+    )
+    eff_wholesale = (
+        comm_fin.get("wholesale_price")
+        if comm_fin.get("wholesale_price") is not None
+        else (prod_meta.get("wholesale_price") or _as_dict(confirmed_fields.get("wholesale_price")).get("value"))
+    )
+    eff_mfg_cost = (
+        comm_fin.get("manufacturing_cost")
+        if comm_fin.get("manufacturing_cost") is not None
+        else (
+            prod_meta.get("production_cost")
+            or prod_meta.get("manufacturing_cost")
+            or _as_dict(confirmed_fields.get("production_cost")).get("value")
+        )
+    )
     s2_items: List[PlaybookItem] = [
         PlaybookItem(label="Product Name", value=product.name, claim_type=PlaybookClaimType.FACT),
         PlaybookItem(label="Product Type", value=product.product_type.value, claim_type=PlaybookClaimType.FACT),
@@ -356,26 +403,43 @@ def _build_sections(
         PlaybookItem(label="Description", value=_str(product.description or pp_profile.get("description")), claim_type=PlaybookClaimType.FACT),
         PlaybookItem(
             label="Base Selling Price",
-            value=f"{product.currency} {product.base_price}" if product.base_price is not None else "Unavailable",
+            value=f"{eff_currency} {eff_base_price}" if eff_base_price is not None else "Unavailable",
             claim_type=PlaybookClaimType.FACT,
         ),
     ]
+    if eff_wholesale is not None:
+        s2_items.append(PlaybookItem(label="Wholesale Price", value=f"{eff_currency} {eff_wholesale}", claim_type=PlaybookClaimType.FACT))
+    if eff_mfg_cost is not None:
+        s2_items.append(PlaybookItem(label="Unit Manufacturing Cost", value=f"{eff_currency} {eff_mfg_cost}", claim_type=PlaybookClaimType.FACT))
+    for fk, lbl_name in (
+        ("origin_location", "Origin Location"),
+        ("origin_country", "Origin Country"),
+        ("dimensions", "Dimensions"),
+        ("weight", "Unit Weight"),
+        ("production_capacity", "Production Capacity"),
+        ("minimum_order_quantity", "Minimum Order Quantity (MOQ)"),
+    ):
+        fv = prod_meta.get(fk) or _as_dict(confirmed_fields.get(fk)).get("value") or _as_dict(pp_profile.get("additional_info")).get(fk)
+        if fv:
+            s2_items.append(PlaybookItem(label=lbl_name, value=_str(fv), claim_type=PlaybookClaimType.FACT))
+
     # Consolidate normalized custom attributes without duplicating user_attribute/snake_case keys
     import re
 
     def _norm_attr(raw: str) -> str:
         return re.sub(r"[^a-z0-9]+", "_", str(raw or "").lower()).strip("_")
 
-    meta_custom_raw = _as_dict(_as_dict(product.product_metadata).get("custom_attributes"))
+    _JUNK_ATTR_KEYS = {"a", "b", "c", "rev", "use", "used", "risk", "field", "doc", "no", "id", "na", "n_a"}
+    meta_custom_raw = _as_dict(prod_meta.get("custom_attributes"))
     pp_custom_raw = _as_dict(pp_profile.get("custom_attributes"))
     normalized_custom: Dict[str, Tuple[Any, str]] = {}
     for k, v in meta_custom_raw.items():
         nk = _norm_attr(k)
-        if nk and v not in (None, "", []):
+        if nk and nk not in _JUNK_ATTR_KEYS and not nk.isdigit() and len(nk) >= 2 and v not in (None, "", []):
             normalized_custom[nk] = (v, "USER_SUPPLIED")
     for k, v in pp_custom_raw.items():
         nk = _norm_attr(k)
-        if nk and nk not in normalized_custom and v not in (None, "", []):
+        if nk and nk not in _JUNK_ATTR_KEYS and not nk.isdigit() and len(nk) >= 2 and nk not in normalized_custom and v not in (None, "", []):
             normalized_custom[nk] = (v, "DOCUMENT_EXTRACTED")
 
     for attr_key, (attr_val, attr_prov) in list(normalized_custom.items())[:12]:
@@ -387,6 +451,25 @@ def _build_sections(
                 claim_type=PlaybookClaimType.FACT,
             )
         )
+
+    ext_manifest = _as_list(prod_meta.get("extraction_manifest"))
+    if ext_manifest:
+        doc_summary_bits = [
+            f"{m.get('filename', 'asset')}: {m.get('status', 'UNKNOWN')} ({m.get('words_extracted', 0)} words)"
+            for m in ext_manifest[:4]
+            if isinstance(m, dict)
+        ]
+        if doc_summary_bits:
+            s2_items.append(PlaybookItem(label="Uploaded Document Extraction Manifest", value=" | ".join(doc_summary_bits), claim_type=PlaybookClaimType.FACT))
+    img_intel = _as_list(prod_meta.get("image_intelligence"))
+    if img_intel:
+        img_bits = [
+            f"{m.get('filename', 'image')}: {m.get('width')}x{m.get('height')}px, multi-view={bool(m.get('is_probable_multiview_composite'))}, vision={m.get('vision_status')}"
+            for m in img_intel[:4]
+            if isinstance(m, dict)
+        ]
+        if img_bits:
+            s2_items.append(PlaybookItem(label="Image Intelligence & Vision Status", value=" | ".join(img_bits), claim_type=PlaybookClaimType.FACT))
 
     seen_attr_sigs: set[str] = {
         f"{nk}:{_norm_attr(str(val))}" for nk, (val, _) in normalized_custom.items()
@@ -429,7 +512,7 @@ def _build_sections(
             rows.append([
                 _str(rd.get("rank")),
                 _str(rd.get("location")),
-                ", ".join(_as_list(rd.get("suggested_cities"))) or "State-level",
+                ", ".join(_as_list(rd.get("suggested_cities"))) or "Market-level",
                 _fmt_score(rd.get("overall_suitability_score")),
                 _fmt_score(rd.get("evidence_coverage")),
                 _str(rd.get("confidence")),
@@ -442,6 +525,24 @@ def _build_sections(
                 rows=rows,
             )
         )
+        top_dims = _as_list(top_rec.get("market_dimensions"))
+        if top_dims:
+            s3_tables.append(
+                PlaybookTable(
+                    title=f"7-Dimension Evaluation ({_str(top_rec.get('location'))})",
+                    columns=["Dimension", "Status", "Evidence Count", "Summary", "Gaps / Validation"],
+                    rows=[
+                        [
+                            _str(_as_dict(d).get("label")),
+                            _str(_as_dict(d).get("status")),
+                            str(_as_dict(d).get("evidence_count", 0)),
+                            _str(_as_dict(d).get("summary")),
+                            _str(_as_dict(d).get("gaps"), "None"),
+                        ]
+                        for d in top_dims
+                    ],
+                )
+            )
     elif target_loc:
         s3_items.append(PlaybookItem(label="Target Location", value=target_loc, claim_type=PlaybookClaimType.FACT))
     s3 = PlaybookSection(
@@ -619,6 +720,54 @@ def _build_sections(
                 human_review_required=False,
             )
         )
+    s7_tables: List[PlaybookTable] = []
+    val_disc = _as_dict(bg.get("strategy_b_value_discovery"))
+    if val_disc:
+        vd_rows = []
+        for pkey, plabel in (
+            ("natural_resources", "Natural Resources"),
+            ("traditional_craftsmanship", "Traditional Craftsmanship"),
+            ("cultural_heritage", "Cultural Heritage"),
+            ("commercial_opportunities", "Commercial Opportunities"),
+            ("manufacturing_opportunities", "Manufacturing / Co-Production"),
+            ("logistics", "Logistics & Trade Access"),
+        ):
+            pd = _as_dict(val_disc.get(pkey))
+            if pd:
+                vd_rows.append([
+                    plabel,
+                    _str(pd.get("status")),
+                    _str(pd.get("assessment")),
+                    _str(pd.get("verification_step")),
+                ])
+        if vd_rows:
+            s7_tables.append(
+                PlaybookTable(
+                    title="Strategy B Target-Location Value Discovery",
+                    columns=["Value Pillar", "Evidence Status", "Assessment", "Verification Step"],
+                    rows=vd_rows,
+                )
+            )
+    opp_portfolio = _as_list(bg.get("strategy_b_opportunity_portfolio"))
+    if opp_portfolio:
+        s7_tables.append(
+            PlaybookTable(
+                title="Strategy B Ranked Multi-Opportunity Portfolio (17-Criteria Evaluation)",
+                columns=["Rank", "Opportunity Track", "Score", "Suitability", "Evidence Conf.", "Commercial Upside", "Strategy Summary"],
+                rows=[
+                    [
+                        _str(_as_dict(o).get("rank")),
+                        _str(_as_dict(o).get("title")),
+                        f"{_str(_as_dict(o).get('composite_score'))}/100",
+                        _str(_as_dict(o).get("suitability")),
+                        _str(_as_dict(o).get("evidence_confidence")),
+                        _str(_as_dict(o).get("commercial_opportunity_potential")),
+                        _str(_as_dict(o).get("summary")),
+                    ]
+                    for o in opp_portfolio
+                ],
+            )
+        )
     s7_warnings = [f"Unsupported claim flagged: {_str(_as_dict(u).get('claim_text'))}" for u in _as_list(cm.get("unsupported_claims_detected"))]
     s7_review = any(i.human_review_required for i in s7_items) or bool(_as_list(cm.get("human_review_requirements")))
     if s7_review:
@@ -627,10 +776,11 @@ def _build_sections(
         section_number=7,
         section_key="product_localization_strategy",
         title="Product Localization Strategy",
-        status=_determine_section_status(["creative_modifier"], avail, has_content=bool(s7_items), human_review=s7_review),
-        summary="Localized naming, messaging, and regional language adaptation recommendations.",
-        source_agents=[a for a in ("cultural_analyst", "success_analog_advisor", "creative_modifier") if a in avail],
+        status=_determine_section_status(["creative_modifier"], avail, has_content=bool(s7_items or s7_tables), human_review=s7_review),
+        summary="Localized naming, messaging, target-location value discovery, and ranked multi-opportunity localization portfolio.",
+        source_agents=[a for a in ("cultural_analyst", "success_analog_advisor", "creative_modifier", "business_growth_optimizer") if a in avail],
         items=s7_items,
+        tables=s7_tables,
         warnings=s7_warnings,
         human_review_required=s7_review,
         missing_data_notes=[] if cm else ["Creative Modifier output unavailable."],
@@ -825,6 +975,52 @@ def _build_sections(
             )
         else:
             s10_missing.append(_str(be.get("reason_if_unavailable"), "Break-even analysis unavailable."))
+    landed = _as_dict(bg.get("landed_cost_model"))
+    if landed:
+        src_c = _str(landed.get("source_currency"), "USD")
+        if landed.get("domestic_wholesale_spread") is not None:
+            s10_items.append(
+                PlaybookItem(
+                    label="Domestic Wholesale Spread (Verified Ex-Factory Arithmetic)",
+                    value=f"{src_c} {landed.get('domestic_wholesale_spread')} ({landed.get('domestic_wholesale_margin_pct')}% vs Wholesale {src_c} {landed.get('wholesale_reference_price')})",
+                    claim_type=PlaybookClaimType.FACT,
+                )
+            )
+        if landed.get("domestic_retail_spread") is not None:
+            s10_items.append(
+                PlaybookItem(
+                    label="Domestic Retail Gross Spread (Ex-Factory List)",
+                    value=f"{src_c} {landed.get('domestic_retail_spread')} ({landed.get('domestic_retail_gross_margin_pct')}% vs Retail {src_c} {landed.get('retail_reference_price')}) — NOT export net profit margin",
+                    claim_type=PlaybookClaimType.FACT,
+                )
+            )
+        s10_items.append(
+            PlaybookItem(
+                label="Export Landed Net Margin Verification",
+                value=f"Verified={bool(landed.get('export_net_margin_verified'))}. {_str(landed.get('interpretation_note'))}",
+                claim_type=PlaybookClaimType.ASSUMPTION,
+            )
+        )
+        lc_comps = _as_list(landed.get("components"))
+        if lc_comps:
+            s10_tables.append(
+                PlaybookTable(
+                    title="Transparent 17-Component Landed-Cost & Commercial Margin Model",
+                    columns=["Component", "Category", "Status", "Supplied / Calc Amount", "Notes"],
+                    rows=[
+                        [
+                            _str(_as_dict(c).get("component")),
+                            _str(_as_dict(c).get("category")),
+                            _str(_as_dict(c).get("status")),
+                            f"{_str(_as_dict(c).get('currency'), '')} {_str(_as_dict(c).get('amount'))}".strip()
+                            if _as_dict(c).get("amount") is not None
+                            else "Unverified / Quote Needed",
+                            _str(_as_dict(c).get("notes")),
+                        ]
+                        for c in lc_comps
+                    ],
+                )
+            )
     scenarios = _as_list(bg.get("financial_scenarios"))
     if scenarios:
         s10_tables.append(

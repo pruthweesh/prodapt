@@ -194,6 +194,13 @@ def _resolve_location_fields(
 
     outputs = state.get("agent_outputs") or {}
     lr_output = _load_schema(outputs.get("location_recommender"), LocationRecommenderOutput)
+    strategy = state.get("expansion_strategy")
+
+    if strategy == "DISCOVER_BEST_MARKETS" and lr_output is not None and lr_output.recommendations:
+        top_rec = lr_output.recommendations[0]
+        resolved_state = top_rec.location
+        resolved_city = (top_rec.suggested_cities[0] if top_rec.suggested_cities else None)
+        return lr_output, resolved_state, resolved_city
 
     resolved_state = state.get("selected_state")
     if not resolved_state:
@@ -600,6 +607,8 @@ def node_visual_adaptation(state: PipelineState, db: Session) -> Dict[str, Any]:
                         f"[{a.role_or_category}] {a.original_filename} (image stored; vision analysis did not run)"
                     )
 
+        uc = state.get("unified_context") if isinstance(state.get("unified_context"), dict) else {}
+        img_intel = dict(uc.get("image_intelligence") or {})
         agent_input = VisualAdaptationInput(
             product_id=product_uuid,
             product_profile=profiler_output,
@@ -612,7 +621,11 @@ def node_visual_adaptation(state: PipelineState, db: Session) -> Dict[str, Any]:
             packaging_details=prod_input.get("packaging_details"),
             product_images_provided=has_images,
             existing_imagery_notes="; ".join(img_notes_list)[:1000] if img_notes_list else None,
-            additional_context={"vision_analysis_used": vision_ran, "image_count": len(img_notes_list)},
+            additional_context={
+                "vision_analysis_used": vision_ran,
+                "image_count": len(img_notes_list),
+                "image_intelligence": img_intel,
+            },
             state=resolved_state,
             city=resolved_city,
             flexible_geography=True,
@@ -748,7 +761,26 @@ def node_business_growth_optimizer(state: PipelineState, db: Session) -> Dict[st
 
         outputs = state.get("agent_outputs") or {}
         prod_input = state.get("product_input", {})
+        add_info = dict(prod_input.get("additional_info") or {})
         lr_output, resolved_state, resolved_city = _resolve_location_fields(state)
+
+        def _dec_or_none(val: Any):
+            if val in (None, "", []):
+                return None
+            try:
+                from decimal import Decimal
+
+                return Decimal(str(val).replace(",", ""))
+            except Exception:
+                return None
+
+        sell_price = _dec_or_none(prod_input.get("current_selling_price"))
+        if sell_price is not None and sell_price <= 0:
+            sell_price = None
+        mfg_cost = _dec_or_none(add_info.get("production_cost"))
+        eff_currency = str(prod_input.get("currency") or "INR").strip().upper()[:10]
+        if len(eff_currency) < 3 or not eff_currency.isalpha():
+            eff_currency = "INR"
 
         agent_input = BusinessGrowthOptimizerInput(
             product_id=UUID(state["product_id"]) if state.get("product_id") else None,
@@ -764,6 +796,17 @@ def node_business_growth_optimizer(state: PipelineState, db: Session) -> Dict[st
             product_name=prod_input.get("name"),
             product_category=prod_input.get("category"),
             product_type=prod_input.get("product_type"),
+            current_selling_price=sell_price,
+            currency=eff_currency,
+            manufacturing_cost=mfg_cost,
+            packaging_details=prod_input.get("packaging_details"),
+            production_capacity=str(add_info.get("production_capacity") or "")[:255] or None,
+            current_market=prod_input.get("existing_market"),
+            additional_context={
+                **add_info,
+                "expansion_strategy": state.get("expansion_strategy"),
+                "unified_context": state.get("unified_context"),
+            },
             state=resolved_state,
             city=resolved_city,
             flexible_geography=True,

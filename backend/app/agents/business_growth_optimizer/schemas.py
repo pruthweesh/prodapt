@@ -249,6 +249,52 @@ class DistributionChannelRecommendation(BaseModel):
     action_disposition: Optional[str] = None
 
 
+class LandedCostComponent(BaseModel):
+    component: str
+    category: str
+    status: str = Field(default="UNVERIFIED_REQUIRED")  # SUPPLIED | CALCULATED_REFERENCE | UNVERIFIED_REQUIRED
+    amount: Optional[Decimal] = None
+    currency: Optional[str] = None
+    notes: str
+
+
+class LandedCostModel(BaseModel):
+    source_currency: str
+    target_currency: str
+    unit_manufacturing_cost: Optional[Decimal] = None
+    wholesale_reference_price: Optional[Decimal] = None
+    retail_reference_price: Optional[Decimal] = None
+    domestic_wholesale_spread: Optional[Decimal] = None
+    domestic_wholesale_margin_pct: Optional[Decimal] = None
+    domestic_retail_spread: Optional[Decimal] = None
+    domestic_retail_gross_margin_pct: Optional[Decimal] = None
+    wholesale_to_retail_spread: Optional[Decimal] = None
+    export_net_margin_verified: bool = False
+    unverified_cost_count: int = 0
+    components: List[LandedCostComponent] = Field(default_factory=list)
+    interpretation_note: str
+
+
+class OpportunityTrackOption(BaseModel):
+    track_key: str  # ORIGINAL_CONTINUATION | MODIFIED_ORIGINAL | LOCATION_INSPIRED_COLLECTION | COMPLEMENTARY_PRODUCTS
+    title: str
+    rank: int = Field(..., ge=1)
+    composite_score: float
+    suitability: str
+    evidence_confidence: str
+    commercial_opportunity_potential: str
+    summary: str
+    target_customer_segments: List[str] = Field(default_factory=list)
+    recommended_channels: List[str] = Field(default_factory=list)
+    what_to_change_or_build: List[str] = Field(default_factory=list)
+    what_to_keep_intact: List[str] = Field(default_factory=list)
+    cultural_and_craft_alignment: str
+    operational_requirements: List[str] = Field(default_factory=list)
+    key_risks: List[str] = Field(default_factory=list)
+    validation_steps: List[str] = Field(default_factory=list)
+    criterion_breakdown: Dict[str, float] = Field(default_factory=dict)
+
+
 class BusinessGrowthOptimizerOutput(BaseModel):
     """Strict Pydantic v2 response returned by the Business Growth Optimizer Agent."""
 
@@ -289,6 +335,9 @@ class BusinessGrowthOptimizerOutput(BaseModel):
     cross_agent_conflicts: List[str] = Field(default_factory=list)
     layered_product_intelligence: Optional[Dict[str, Any]] = None
     strategy_b_adaptation_proposal: Optional[Dict[str, Any]] = None
+    strategy_b_value_discovery: Optional[Dict[str, Any]] = None
+    strategy_b_opportunity_portfolio: List[OpportunityTrackOption] = Field(default_factory=list)
+    landed_cost_model: Optional[LandedCostModel] = None
     assumptions: List[Assumption] = Field(default_factory=list)
     missing_information: List[str] = Field(default_factory=list)
     evidence: ProfilerEvidenceSummary

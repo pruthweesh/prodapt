@@ -35,6 +35,7 @@ from ..base import (
 )
 from ..product_profiler.categories import resolve_category_profile
 from .schemas import (
+    DimensionAssessment,
     LocationRecommendationItem,
     LocationRecommenderInput,
     LocationRecommenderOutput,
@@ -63,7 +64,110 @@ _APPROVED_STATE_CITIES: Dict[str, List[str]] = {
     "Odisha": ["Bhubaneswar", "Cuttack", "Rourkela"],
     "Assam": ["Guwahati", "Silchar", "Dibrugarh"],
     "Goa": ["Panaji", "Margao", "Vasco da Gama"],
+    "Bihar": ["Patna", "Gaya", "Muzaffarpur"],
+    "Chhattisgarh": ["Raipur", "Bhilai", "Bilaspur"],
+    "Jharkhand": ["Ranchi", "Jamshedpur", "Dhanbad"],
+    "Uttarakhand": ["Dehradun", "Haridwar", "Haldwani"],
+    "Jammu and Kashmir": ["Srinagar", "Jammu"],
+    "Chandigarh": ["Chandigarh"],
+    "Puducherry": ["Puducherry"],
+    "Manipur": ["Imphal"],
+    "Meghalaya": ["Shillong"],
+    "Tripura": ["Agartala"],
+    "Sikkim": ["Gangtok"],
+    "Nagaland": ["Kohima", "Dimapur"],
+    "Mizoram": ["Aizawl"],
+    "Arunachal Pradesh": ["Itanagar"],
+    "Ladakh": ["Leh"],
 }
+
+_STATE_CITY_LUT: Dict[str, List[str]] = {k.lower(): v for k, v in _APPROVED_STATE_CITIES.items()}
+
+_STRATEGY_A_DIMENSIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("market_demand", "Market demand", ("demand", "market", "growth", "import", "collector", "buyer", "sales", "trade")),
+    ("customer_suitability", "Customer suitability", ("customer", "buyer", "audience", "segment", "architect", "collector", "temple", "garden", "hotel")),
+    ("competition", "Competition", ("compet", "supplier", "substitute", "artisan", "gallery", "marketplace", "saturated", "niche")),
+    ("commercial_feasibility", "Commercial feasibility", ("price", "margin", "willingness", "wholesale", "retail", "duty", "tariff", "cost", "pricing")),
+    ("logistics", "Logistics", ("freight", "shipping", "container", "port", "crating", "weight", "kg", "breakage", "customs")),
+    ("regulatory_suitability", "Regulatory suitability", ("customs", "tariff", "hs code", "import", "regulation", "fumigation", "ispm", "compliance", "inspection")),
+    ("cultural_product_suitability", "Cultural & product suitability", ("cultur", "heritage", "decor", "symbol", "feng shui", "guardian", "design", "tradition", "aesthetic")),
+)
+
+
+def _lookup_cities_for_location(location: str, cand_country: str, country_cities: Dict[str, List[str]]) -> List[str]:
+    low = (location or "").strip().lower()
+    if low in _STATE_CITY_LUT:
+        return list(_STATE_CITY_LUT[low])
+    if cand_country != "India":
+        return list(country_cities.get(cand_country, []))
+    # Never fall back to unrelated metro cities like Mumbai for a specific Indian state unless it's Maharashtra/India
+    if low == "india":
+        return list(country_cities.get("India", []))
+    return []
+
+
+def _build_seven_dimensions(
+    *,
+    location: str,
+    cand_country: str,
+    kb_chunks: List[RetrievedChunk],
+    ext_sources: List[dict],
+    reg_summary: str,
+    supply_focus: str,
+    risk_focus: str,
+) -> List[DimensionAssessment]:
+    """Build structured 7-dimension evaluation honestly from KB and external research."""
+    corpus_bits: List[str] = []
+    for ch in kb_chunks or []:
+        txt = getattr(ch, "text", None) or getattr(ch, "snippet", "") or ""
+        if txt:
+            corpus_bits.append(str(txt))
+    for s in ext_sources or []:
+        if isinstance(s, dict):
+            corpus_bits.append(
+                f"{s.get('title') or ''} {s.get('relevant_claim') or ''} {s.get('snippet') or ''}"
+            )
+    corpus_low = " ".join(corpus_bits).lower()
+    total_sources = len(kb_chunks or []) + len(ext_sources or [])
+
+    dims: List[DimensionAssessment] = []
+    for dim_key, label, keywords in _STRATEGY_A_DIMENSIONS:
+        matched_snippets: List[str] = []
+        for s in ext_sources or []:
+            if not isinstance(s, dict):
+                continue
+            blob = f"{s.get('title') or ''} {s.get('relevant_claim') or ''} {s.get('snippet') or ''}"
+            if any(kw in blob.lower() for kw in keywords):
+                matched_snippets.append(_clean_ext_claim(s.get("relevant_claim") or s.get("title") or "", 130))
+        hit_count = sum(1 for kw in keywords if kw in corpus_low)
+        if matched_snippets or hit_count >= 2:
+            status = "SUPPORTED" if (len(kb_chunks or []) > 0 or len(matched_snippets) >= 2) else "PARTIAL"
+            summary = (
+                matched_snippets[0]
+                if matched_snippets
+                else f"External/KB evidence references {', '.join(kw for kw in keywords if kw in corpus_low)[:3]} for {location}."
+            )
+            gaps = None if status == "SUPPORTED" else f"Requires deeper local buyer/channel verification in {cand_country}."
+        else:
+            status = "PARTIAL" if (dim_key == "regulatory_suitability" and reg_summary) else "NOT_VERIFIED"
+            if dim_key == "regulatory_suitability" and reg_summary:
+                summary = f"Framework check required: {reg_summary}."
+            elif dim_key == "logistics":
+                summary = f"Verify heavy/specialized shipping and customs routing for {cand_country} ({supply_focus})."
+            else:
+                summary = f"No verified {label.lower()} metric retrieved for {location} ({cand_country})."
+            gaps = f"Direct {label.lower()} evidence not yet verified in {total_sources} source(s)."
+        dims.append(
+            DimensionAssessment(
+                dimension=dim_key,
+                label=label,
+                status=status,
+                evidence_count=len(matched_snippets) if matched_snippets else (1 if hit_count else 0),
+                summary=summary,
+                gaps=gaps,
+            )
+        )
+    return dims
 
 _RECOMMENDER_SYSTEM_PROMPT = (
     "You are the Prodapt Location Recommender Agent. "
@@ -138,9 +242,13 @@ def _resolve_candidates(
                 candidates.append(canonical)
         return candidates, []
 
+    origin_low = (origin_country or "").strip().lower()
     obj_low = (expansion_objective or "").lower()
-    wants_international = flexible_geography and (
-        bool(origin_country and origin_country.lower() != "india")
+    wants_domestic_india = any(
+        kw in obj_low for kw in ("pan-india", "within india", "domestic india", "indian states")
+    )
+    wants_international = flexible_geography and not wants_domestic_india and (
+        bool(origin_low and origin_low != "india")
         or any(
             kw in obj_low
             for kw in (
@@ -153,6 +261,8 @@ def _resolve_candidates(
                 "southeast asia",
                 "europe",
                 "worldwide",
+                "abroad",
+                "cross-border",
             )
         )
     )
@@ -163,7 +273,11 @@ def _resolve_candidates(
             expansion_objective=expansion_objective,
             max_locations=max_locations,
         )
-        candidates = [c for c in intl_pool if c.lower() not in excluded_set]
+        candidates = [
+            c
+            for c in intl_pool
+            if c.lower() not in excluded_set and c.lower() != origin_low
+        ]
         return candidates, []
 
     default_states = (
@@ -174,7 +288,7 @@ def _resolve_candidates(
     candidates = [
         canonical
         for canonical in default_states
-        if canonical.lower() not in excluded_set
+        if canonical.lower() not in excluded_set and canonical.lower() != origin_low
     ]
     return candidates, []
 
@@ -189,12 +303,28 @@ def _extract_product_summary(db: Session, payload: LocationRecommenderInput) -> 
             if d.value not in (None, "unknown")
         ]
         price_val = payload.product_profile.market_positioning.get("price_positioning")
+        add_info: Dict[str, Any] = dict(getattr(pp, "additional_info", None) or {})
+        current_mkts: List[str] = list(getattr(pp, "existing_markets", None) or [])
+        currency = getattr(pp, "currency", None)
+        if payload.product_id is not None:
+            prod = db.query(Product).filter(Product.id == payload.product_id).first()
+            if prod is not None:
+                if isinstance(prod.product_metadata, dict):
+                    for mk, mv in prod.product_metadata.items():
+                        if mv is not None and mk not in add_info:
+                            add_info[mk] = mv
+                if not current_mkts and prod.current_markets:
+                    current_mkts = list(prod.current_markets)
+                if not currency and prod.currency:
+                    currency = prod.currency
         return {
             "product_id": str(pp.product_id) if pp.product_id else None,
             "name": pp.name,
             "category": pp.category,
             "description": pp.description,
-            "current_markets": list(pp.existing_markets or []) if hasattr(pp, "existing_markets") else [],
+            "current_markets": current_mkts,
+            "additional_info": add_info,
+            "currency": currency,
             "product_type": pp.product_type.value if pp.product_type else None,
             "attributes": attrs,
             "dietary_characteristics": dietary,
@@ -296,6 +426,7 @@ def run_location_recommender(
         description=product_summary.get("description"),
         additional_info=product_summary.get("additional_info"),
     )
+    prod_currency = str(product_summary.get("currency") or "").strip().upper()
     weights = payload.scoring_weights or ScoringWeights()
     effective_strategy = payload.expansion_strategy or "DISCOVER_BEST_MARKETS"
     is_mandatory_strategy = effective_strategy == "MANDATORY_TARGET_LOCATION"
@@ -304,29 +435,49 @@ def run_location_recommender(
     mandatory_names: List[str] = []
     for loc in payload.selected_locations or []:
         if isinstance(loc, dict):
-            st = (loc.get("state") or "").strip()
+            st = (
+                (loc.get("state") or "").strip()
+                or (loc.get("city") or "").strip()
+                or (loc.get("country") or "").strip()
+            )
             if st:
-                if loc.get("is_mandatory"):
+                if is_mandatory_strategy and loc.get("is_mandatory"):
                     mandatory_names.append(st)
-                elif st not in preferred_names:
+                elif not loc.get("is_mandatory") and st not in preferred_names:
                     preferred_names.append(st)
 
     if is_mandatory_strategy and not mandatory_names and preferred_names:
         mandatory_names = [preferred_names[0]]
 
+    # If origin is non-India OR currency is non-INR (e.g. CNY, USD, EUR) without India domestic intent,
+    # ensure Strategy A evaluates international country markets rather than falling back to Indian states.
+    eff_objective = payload.expansion_objective or ""
+    if (
+        not is_mandatory_strategy
+        and not eff_objective
+        and (
+            (origin_country and origin_country.lower() != "india")
+            or (prod_currency and prod_currency not in ("", "INR"))
+        )
+    ):
+        eff_objective = "International market expansion and export discovery"
+
     candidate_input = (
         mandatory_names
         if is_mandatory_strategy and mandatory_names
-        else (preferred_names or None)
+        else (preferred_names if not (effective_strategy == "DISCOVER_BEST_MARKETS" and not payload.target_states) else None)
     )
     use_flexible = payload.flexible_geography or bool(payload.expansion_strategy)
+    excluded_all = list(payload.excluded_locations or [])
+    if not is_mandatory_strategy and origin_country and origin_country.lower() not in {x.lower() for x in excluded_all}:
+        excluded_all.append(origin_country)
     candidates, warnings = _resolve_candidates(
         candidate_input,
-        payload.excluded_locations,
+        excluded_all,
         flexible_geography=use_flexible,
         origin_country=origin_country,
         domain_key=domain_spec.domain_key,
-        expansion_objective=payload.expansion_objective,
+        expansion_objective=eff_objective,
         max_locations=payload.max_locations,
     )
 
@@ -343,14 +494,14 @@ def run_location_recommender(
     ):
         extra_pool, _ = _resolve_candidates(
             None,
-            payload.excluded_locations,
+            excluded_all,
             flexible_geography=True,
             origin_country=origin_country,
             domain_key=domain_spec.domain_key,
-            expansion_objective=payload.expansion_objective,
+            expansion_objective=eff_objective,
             max_locations=payload.max_locations,
         )
-        excluded_set = {loc.strip().lower() for loc in (payload.excluded_locations or []) if loc and loc.strip()}
+        excluded_set = {loc.strip().lower() for loc in excluded_all if loc and loc.strip()}
         for extra_st in extra_pool:
             if extra_st not in candidates and extra_st.lower() not in excluded_set:
                 candidates.append(extra_st)
@@ -521,8 +672,18 @@ def run_location_recommender(
                     schema=_LLMLocationSynthesis,
                     system_prompt=_RECOMMENDER_SYSTEM_PROMPT,
                 )
-                suggested_cities = _APPROVED_STATE_CITIES.get(scored.location) or COUNTRY_DEFAULT_CITIES.get(cand_country, [])
+                suggested_cities = _lookup_cities_for_location(scored.location, cand_country, COUNTRY_DEFAULT_CITIES)
                 ext_src_list = list((ext_meta or {}).get("sources") or [])
+                reg_ctx = get_country_regulatory_context(cand_country, domain_spec.domain_label)
+                market_dims = _build_seven_dimensions(
+                    location=scored.location,
+                    cand_country=cand_country,
+                    kb_chunks=[],
+                    ext_sources=ext_src_list,
+                    reg_summary=f"{reg_ctx.primary_authority}: {reg_ctx.framework_summary}",
+                    supply_focus=cat_profile.supply_chain_focus,
+                    risk_focus=cat_profile.risk_focus,
+                )
                 ext_findings, fallback_cultural, fallback_regulatory = _extract_ext_insights(
                     ext_src_list,
                     cand_country=cand_country,
@@ -538,11 +699,13 @@ def run_location_recommender(
                             location=scored.location,
                             country=cand_country,
                             suggested_cities=suggested_cities,
+                            city_country_validated=True,
                             rank=rank_idx,
                             overall_suitability_score=None,
                             evidence_coverage=0.0,
                             confidence=EvidenceConfidence.LOW if ext_src_list else EvidenceConfidence.INSUFFICIENT,
                             criterion_scores=scored.criterion_scores,
+                            market_dimensions=market_dims,
                             why_selected=llm_syn.why_selected,
                             matching_attributes=llm_syn.matching_attributes,
                             supporting_findings=llm_syn.supporting_findings or ext_findings,
@@ -577,11 +740,13 @@ def run_location_recommender(
                             location=scored.location,
                             country=cand_country,
                             suggested_cities=suggested_cities,
+                            city_country_validated=True,
                             rank=rank_idx,
                             overall_suitability_score=None,
                             evidence_coverage=0.0,
                             confidence=EvidenceConfidence.LOW if ext_src_list else EvidenceConfidence.INSUFFICIENT,
                             criterion_scores=scored.criterion_scores,
+                            market_dimensions=market_dims,
                             why_selected=(
                                 f"Target market evaluation for {domain_spec.domain_label} in {scored.location} ({cand_country}): "
                                 + (
@@ -674,7 +839,7 @@ def run_location_recommender(
         cand_country = infer_target_country(scored.location)
         ev = state_evidence_map[scored.location]
         state_chunks = ev.all_chunks
-        suggested_cities = _APPROVED_STATE_CITIES.get(scored.location) or COUNTRY_DEFAULT_CITIES.get(cand_country, [])
+        suggested_cities = _lookup_cities_for_location(scored.location, cand_country, COUNTRY_DEFAULT_CITIES)
 
         if scored.overall_suitability_score is None:
             sel_type, is_mand = _sel_meta(scored.location)
@@ -782,6 +947,18 @@ def run_location_recommender(
         sel_type, is_mand = _sel_meta(scored.location)
         item.selection_type = sel_type
         item.is_mandatory = is_mand
+        item.city_country_validated = True
+        if not item.market_dimensions:
+            reg_ctx = get_country_regulatory_context(cand_country, domain_spec.domain_label)
+            item.market_dimensions = _build_seven_dimensions(
+                location=scored.location,
+                cand_country=cand_country,
+                kb_chunks=state_chunks,
+                ext_sources=list((ext_meta or {}).get("sources") or []),
+                reg_summary=f"{reg_ctx.primary_authority}: {reg_ctx.framework_summary}",
+                supply_focus=cat_profile.supply_chain_focus,
+                risk_focus=cat_profile.risk_focus,
+            )
         recommendations.append(item)
 
     if total_injection_signals > 0:

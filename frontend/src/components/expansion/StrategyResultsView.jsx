@@ -337,6 +337,23 @@ export function StrategyResultsView({
                         <StatusBadge value={rec.confidence} />
                       </div>
 
+                      {Array.isArray(rec.market_dimensions) && rec.market_dimensions.length > 0 && (
+                        <div>
+                          <div className="font-semibold text-slate-700">7-Dimension International Evaluation</div>
+                          <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                            {rec.market_dimensions.map((dim) => (
+                              <div key={dim.dimension} className="rounded-lg border border-[#DCE8E1] bg-[#F5FAF7] p-2">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-semibold text-[#07372F]">{dim.label}</span>
+                                  <StatusBadge value={dim.status} />
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-slate-600">{dim.summary}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {rec.cultural_considerations?.length > 0 && (
                         <div>
                           <div className="font-semibold text-slate-700">Cultural & Consumer Fit</div>
@@ -495,6 +512,130 @@ export function StrategyResultsView({
                     </div>
                   )}
                 </div>
+              </div>
+            </Card>
+          )}
+
+          {Array.isArray(growthOut.strategy_b_opportunity_portfolio) &&
+            growthOut.strategy_b_opportunity_portfolio.length > 0 && (
+              <Card
+                title="Ranked Multi-Opportunity Portfolio (17-Criteria Strategy B Evaluation)"
+                subtitle={`Evaluating continuing original, adapting original, co-creating a ${targetLocationName}-inspired collection, and complementary SKUs`}
+              >
+                <div className="grid gap-4 lg:grid-cols-2 text-xs">
+                  {growthOut.strategy_b_opportunity_portfolio.map((opt) => (
+                    <article
+                      key={opt.track_key}
+                      className={`rounded-xl border p-4 space-y-2.5 ${
+                        opt.rank === 1
+                          ? 'border-[#087A5B] bg-[#E8F5EF]/50'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-[#064B3C]">
+                            Rank #{opt.rank} · Score {opt.composite_score}/100
+                          </div>
+                          <h4 className="mt-0.5 text-sm font-bold text-slate-900">{opt.title}</h4>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <StatusBadge value={opt.suitability} />
+                          <StatusBadge value={`Ev: ${opt.evidence_confidence}`} />
+                          <StatusBadge value={`Upside: ${opt.commercial_opportunity_potential}`} />
+                        </div>
+                      </div>
+                      <p className="text-slate-700 leading-relaxed">{opt.summary}</p>
+                      <div className="text-[11px] text-slate-600">
+                        <span className="font-semibold text-slate-800">Cultural alignment:</span>{' '}
+                        {opt.cultural_and_craft_alignment}
+                      </div>
+                      {Array.isArray(opt.what_to_change_or_build) && opt.what_to_change_or_build.length > 0 && (
+                        <div>
+                          <span className="font-semibold text-slate-800">Action plan:</span>{' '}
+                          <span className="text-slate-600">{opt.what_to_change_or_build.join(' ')}</span>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+          {growthOut.strategy_b_value_discovery && (
+            <Card
+              title="Target-Location Value Discovery"
+              subtitle={`Regional resources, craft traditions, cultural heritage, commercial channels, manufacturing & logistics in ${targetLocationName}`}
+            >
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                {[
+                  ['natural_resources', 'Natural Resources'],
+                  ['traditional_craftsmanship', 'Traditional Craftsmanship'],
+                  ['cultural_heritage', 'Cultural Heritage'],
+                  ['commercial_opportunities', 'Commercial Opportunities'],
+                  ['manufacturing_opportunities', 'Local Co-Production'],
+                  ['logistics', 'Logistics & Trade Access'],
+                ].map(([pkey, plabel]) => {
+                  const p = growthOut.strategy_b_value_discovery[pkey]
+                  if (!p) return null
+                  return (
+                    <div key={pkey} className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#07372F]">{plabel}</span>
+                        <StatusBadge value={p.status} />
+                      </div>
+                      <p className="text-slate-600">{p.assessment}</p>
+                      {p.verification_step && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 rounded px-2 py-1">
+                          Next verify: {p.verification_step}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </Card>
+          )}
+
+          {growthOut.landed_cost_model && (
+            <Card
+              title="Commercial Spreads & 17-Component Export Landed-Cost Model"
+              subtitle="Separating supplied ex-factory spreads from unverified cross-border export margin inputs"
+            >
+              <div className="space-y-3 text-xs">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">Manufacturing Cost</div>
+                    <div className="font-bold text-slate-900">
+                      {growthOut.landed_cost_model.unit_manufacturing_cost != null
+                        ? `${growthOut.landed_cost_model.source_currency} ${growthOut.landed_cost_model.unit_manufacturing_cost}`
+                        : 'Not supplied'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">Wholesale Spread</div>
+                    <div className="font-bold text-slate-900">
+                      {growthOut.landed_cost_model.domestic_wholesale_spread != null
+                        ? `${growthOut.landed_cost_model.source_currency} ${growthOut.landed_cost_model.domestic_wholesale_spread} (${growthOut.landed_cost_model.domestic_wholesale_margin_pct}%)`
+                        : 'Unavailable'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[11px] text-slate-500">Ex-Factory Retail Spread</div>
+                    <div className="font-bold text-slate-900">
+                      {growthOut.landed_cost_model.domestic_retail_spread != null
+                        ? `${growthOut.landed_cost_model.source_currency} ${growthOut.landed_cost_model.domestic_retail_spread} (${growthOut.landed_cost_model.domestic_retail_gross_margin_pct}%)`
+                        : 'Unavailable'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                    <div className="text-[11px] text-amber-800">Export Net Margin Verified</div>
+                    <div className="font-bold text-amber-950">
+                      {growthOut.landed_cost_model.export_net_margin_verified ? 'Yes' : `No (${growthOut.landed_cost_model.unverified_cost_count} cost quotes needed)`}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-slate-600">{growthOut.landed_cost_model.interpretation_note}</p>
               </div>
             </Card>
           )}

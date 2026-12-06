@@ -107,17 +107,73 @@ _gemini_clients: Dict[str, Any] = {}
 _groq_clients: Dict[str, Any] = {}
 _cooldown_lock = threading.Lock()
 _provider_cooldowns: Dict[str, float] = {}
+_provider_daily_exhausted: Dict[str, bool] = {}
+_provider_last_error: Dict[str, str] = {}
+_provider_stats: Dict[str, Dict[str, int]] = {}
 _native_schema_lock = threading.Lock()
 _native_schema_incompatible: set[str] = set()
+_demo_seq = os.getenv("LLM_DEMO_SEQUENTIAL", "0").strip().lower() in {"1", "true", "yes"}
 _provider_semaphore = threading.BoundedSemaphore(
-    max(1, int(os.getenv("LLM_MAX_CONCURRENCY", "4") or "4"))
+    1 if _demo_seq else max(1, int(os.getenv("LLM_MAX_CONCURRENCY", "4") or "4"))
 )
 
 
+def _record_stat(provider: str, metric: str, delta: int = 1) -> None:
+    with _cooldown_lock:
+        bucket = _provider_stats.setdefault(
+            provider,
+            {
+                "requests": 0,
+                "succeeded": 0,
+                "cached_hits": 0,
+                "quota_failures": 0,
+                "est_prompt_tokens": 0,
+                "est_output_tokens": 0,
+            },
+        )
+        bucket[metric] = int(bucket.get(metric, 0)) + delta
+
+
 def reset_provider_cooldowns() -> None:
-    """Clear in-process provider quota cooldowns (primarily for testing)."""
+    """Clear in-process provider quota cooldowns and daily exhaustion flags (primarily for testing)."""
     with _cooldown_lock:
         _provider_cooldowns.clear()
+        _provider_daily_exhausted.clear()
+        _provider_last_error.clear()
+        _provider_stats.clear()
+
+
+def get_provider_availability() -> Dict[str, Any]:
+    """Return non-secret live provider quota, cooldown, and token consumption status."""
+    now = time.monotonic()
+    primary = _get_primary_provider()
+    fallback = _get_fallback_provider()
+    with _cooldown_lock:
+        providers_info: Dict[str, Any] = {}
+        for pname, env_key in (("gemini", "GEMINI_API_KEY"), ("groq", "GROQ_API_KEY")):
+            raw_key = os.getenv(env_key, "").strip()
+            configured = bool(raw_key and raw_key not in {"stub-key", "CHANGE_ME"})
+            until = _provider_cooldowns.get(pname)
+            remaining = max(0, int(round(until - now))) if until and until > now else 0
+            daily_exh = bool(_provider_daily_exhausted.get(pname, False)) and remaining > 0
+            providers_info[pname] = {
+                "configured": configured,
+                "in_cooldown": remaining > 0,
+                "cooldown_remaining_seconds": remaining,
+                "daily_quota_exhausted": daily_exh,
+                "available": configured and remaining == 0,
+                "last_error": _provider_last_error.get(pname),
+                "stats": dict(_provider_stats.get(pname, {})),
+            }
+        tavily_raw = os.getenv("TAVILY_API_KEY", "").strip()
+        return {
+            "primary_provider": primary,
+            "fallback_provider": fallback,
+            "cache_enabled": _is_cache_enabled(),
+            "sequential_demo_mode": _demo_seq,
+            "providers": providers_info,
+            "tavily_configured": bool(tavily_raw and tavily_raw not in {"stub-key", "CHANGE_ME"}),
+        }
 
 
 def _redact_secrets(text: Any) -> str:
@@ -640,13 +696,29 @@ def _is_quota_error(exc: Exception) -> bool:
 
 
 def _is_non_retryable_auth_error(exc: Exception) -> bool:
+    if _is_quota_error(exc):
+        return False
     msg = str(exc).lower()
-    return any(phrase in msg for phrase in _AUTH_ERROR_PHRASES)
+    for phrase in _AUTH_ERROR_PHRASES:
+        if phrase.isdigit():
+            if re.search(r"\b" + phrase + r"\b", msg):
+                return True
+        elif phrase in msg:
+            return True
+    return False
 
 
 def _is_permanent_request_error(exc: Exception) -> bool:
+    if _is_quota_error(exc):
+        return False
     msg = str(exc).lower()
-    return any(phrase in msg for phrase in _PERMANENT_REQUEST_PHRASES)
+    for phrase in _PERMANENT_REQUEST_PHRASES:
+        if phrase.isdigit():
+            if re.search(r"\b" + phrase + r"\b", msg):
+                return True
+        elif phrase in msg:
+            return True
+    return False
 
 
 def _is_transient_overload_error(exc: Exception) -> bool:
@@ -657,23 +729,43 @@ def _is_transient_overload_error(exc: Exception) -> bool:
     )
 
 
+def _is_daily_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    if any(p in msg for p in ("perday", "per day", "generaterequestsperday", "daily limit", "tpd", "rpd")):
+        return True
+    m = re.search(r"retry\s*(?:after|in|delay)?[:=\s]+(\d+(?:\.\d+)?)\s*s", msg, re.IGNORECASE)
+    if m:
+        try:
+            if float(m.group(1)) >= 300.0:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
 def _extract_retry_after_seconds(exc: Exception) -> float:
     msg = str(exc)
+    is_daily = _is_daily_quota_error(exc)
     m = re.search(r"retry\s*(?:after|in|delay)?[:=\s]+(\d+(?:\.\d+)?)\s*s", msg, re.IGNORECASE)
     if m:
         try:
             val = float(m.group(1))
-            return max(10.0, min(120.0, val))
+            cap = 3600.0 if is_daily else 120.0
+            return max(10.0, min(cap, val))
         except ValueError:
             pass
-    return _DEFAULT_QUOTA_COOLDOWN_SECONDS
+    return 1800.0 if is_daily else _DEFAULT_QUOTA_COOLDOWN_SECONDS
 
 
 def _mark_provider_cooldown(provider: str, exc: Exception) -> None:
     secs = _extract_retry_after_seconds(exc)
+    is_daily = _is_daily_quota_error(exc)
     until = time.monotonic() + secs
     with _cooldown_lock:
         _provider_cooldowns[provider] = max(_provider_cooldowns.get(provider, 0.0), until)
+        if is_daily:
+            _provider_daily_exhausted[provider] = True
+        _provider_last_error[provider] = _redact_secrets(str(exc))[:180]
 
 
 def _is_provider_in_cooldown(provider: str) -> bool:
@@ -684,6 +776,7 @@ def _is_provider_in_cooldown(provider: str) -> bool:
             return False
         if now >= until:
             _provider_cooldowns.pop(provider, None)
+            _provider_daily_exhausted.pop(provider, None)
             return False
         return True
 
@@ -715,28 +808,41 @@ def _call_provider_with_retry(
     if _is_provider_in_cooldown(provider):
         raise RuntimeError(f"{provider} quota cooldown active; skipping repeated calls.")
 
+    _record_stat(provider, "requests", 1)
+    _record_stat(provider, "est_prompt_tokens", max(1, (len(prompt) + len(system or "")) // 4))
     last_exc: Exception = RuntimeError("unreachable")
     for attempt in range(_MAX_RETRIES):
         try:
             with _provider_semaphore:
-                return fn(prompt, system, schema)
+                res = fn(prompt, system, schema)
+            _record_stat(provider, "succeeded", 1)
+            try:
+                _record_stat(provider, "est_output_tokens", max(1, len(json.dumps(res, default=str)) // 4))
+            except Exception:
+                pass
+            return res
         except Exception as exc:
             last_exc = exc
             if _is_non_retryable_auth_error(exc):
+                with _cooldown_lock:
+                    _provider_last_error[provider] = _redact_secrets(str(exc))[:180]
                 logger.warning("LLM credential/auth failure on %s — skipping retries.", provider)
                 raise
             if _is_permanent_request_error(exc):
+                with _cooldown_lock:
+                    _provider_last_error[provider] = _redact_secrets(str(exc))[:180]
                 logger.warning("LLM permanent model/request error on %s — skipping retries.", provider)
                 raise
             if _is_quota_error(exc):
+                _record_stat(provider, "quota_failures", 1)
                 msg_low = str(exc).lower()
+                is_daily = _is_daily_quota_error(exc)
                 m_short = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", msg_low)
                 short_wait = float(m_short.group(1)) if m_short else None
                 if (
-                    short_wait is not None
+                    not is_daily
+                    and short_wait is not None
                     and short_wait <= 6.0
-                    and "per day" not in msg_low
-                    and "tpd" not in msg_low
                     and attempt < _MAX_RETRIES - 1
                 ):
                     sleep_secs = short_wait + 0.4
@@ -747,7 +853,7 @@ def _call_provider_with_retry(
                     time.sleep(sleep_secs)
                     continue
                 _mark_provider_cooldown(provider, exc)
-                logger.warning("LLM quota exhausted on %s — cooling down and falling back.", provider)
+                logger.warning("LLM %s quota exhausted on %s — cooling down cleanly without repeated retries.", "daily" if is_daily else "rate", provider)
                 raise
             if attempt < _MAX_RETRIES - 1:
                 sleep_secs = (_BACKOFF_BASE * (2 ** attempt)) + random.uniform(0.05, 0.25)
@@ -864,6 +970,7 @@ def generate_structured(
     if cached is not None:
         try:
             validated = schema.model_validate(cached)
+            _record_stat(primary_prov, "cached_hits", 1)
             _last_llm_trace.set(
                 {
                     "llm_attempted": True,
@@ -872,6 +979,8 @@ def generate_structured(
                     "llm_model": primary_model,
                     "cached": True,
                     "fallback_used": False,
+                    "quota_exhausted": False,
+                    "daily_quota_exhausted": False,
                     "error_summary": None,
                 }
             )
@@ -893,6 +1002,8 @@ def generate_structured(
                     "llm_model": _resolve_provider_model_label(provider),
                     "cached": False,
                     "fallback_used": idx > 0,
+                    "quota_exhausted": False,
+                    "daily_quota_exhausted": False,
                     "error_summary": "; ".join(f"{p}: {e[:120]}" for p, e in errors.items()) if errors else None,
                 }
             )
@@ -905,6 +1016,9 @@ def generate_structured(
     # 3. All providers failed
     detail_lines = [f"{p}: {err}" for p, err in errors.items()]
     summary = _redact_secrets("; ".join(f"{p}: {err[:140]}" for p, err in errors.items()))
+    summary_low = summary.lower()
+    quota_flag = any(p in summary_low for p in _QUOTA_PHRASES) or "cooldown active" in summary_low
+    daily_flag = any(p in summary_low for p in ("perday", "per day", "generaterequestsperday", "daily limit", "tpd", "rpd")) or any(_provider_daily_exhausted.get(p) for p in providers)
     _last_llm_trace.set(
         {
             "llm_attempted": True,
@@ -913,6 +1027,8 @@ def generate_structured(
             "llm_model": _resolve_provider_model_label(providers[0]) if providers else None,
             "cached": False,
             "fallback_used": True,
+            "quota_exhausted": quota_flag,
+            "daily_quota_exhausted": daily_flag,
             "error_summary": summary[:280],
         }
     )
@@ -1099,6 +1215,9 @@ def generate_structured_from_image(
 
     errors: Dict[str, str] = {}
     for provider in providers:
+        if _is_provider_in_cooldown(provider):
+            errors[provider] = "Quota cooldown active; skipped"
+            continue
         try:
             with _provider_semaphore:
                 if provider == "gemini":

@@ -89,7 +89,7 @@ def _sanitize_text_for_pdf(text: Optional[str], limitations: set[str]) -> str:
         code = ord(ch)
         if ch in ("\n", "\r", "\t") or (32 <= code <= 255):
             cleaned_chars.append(ch)
-        elif ch in ("—", "–", "•", "₹", "€", "£", "’", "‘", "“", "”", "…"):
+        elif ch in ("—", "–", "•", "₹", "€", "£", "¥", "×", "≤", "≥", "°", "±", "→", "←", "™", "®", "©", "✓", "’", "‘", "“", "”", "…"):
             replacements = {
                 "—": "-",
                 "–": "-",
@@ -97,6 +97,18 @@ def _sanitize_text_for_pdf(text: Optional[str], limitations: set[str]) -> str:
                 "₹": "INR ",
                 "€": "EUR ",
                 "£": "GBP ",
+                "¥": "CNY/JPY ",
+                "×": "x",
+                "≤": "<=",
+                "≥": ">=",
+                "°": " deg ",
+                "±": "+/-",
+                "→": "->",
+                "←": "<-",
+                "™": "(TM)",
+                "®": "(R)",
+                "©": "(C)",
+                "✓": "[OK]",
                 "’": "'",
                 "‘": "'",
                 "“": '"',

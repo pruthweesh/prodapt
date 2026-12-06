@@ -173,10 +173,17 @@ def run_visual_adaptation(
     missing_upstream: List[str] = []
     assumptions: List[Assumption] = []
 
+    add_ctx = payload.additional_context if isinstance(payload.additional_context, dict) else {}
+    img_intel = add_ctx.get("image_intelligence") if isinstance(add_ctx.get("image_intelligence"), dict) else {}
     if not payload.brand_logo_provided:
         missing_upstream.append("brand_logo_provided=False; brand logo asset not supplied.")
     if not payload.product_images_provided:
         missing_upstream.append("product_images_provided=False; visual grounding relies on text specifications.")
+    elif img_intel.get("vision_status") in ("VISION_UNAVAILABLE", "PARTIAL") or not add_ctx.get("vision_analysis_used"):
+        warnings.append(
+            "Uploaded product image(s) stored cleanly, but automated vision inspection was unavailable or quota-limited; visual attributes are NOT fabricated from photographs."
+        )
+        missing_upstream.append("vision_analysis=UNAVAILABLE (reprocess uploaded images once vision quota resets).")
     if not prod["packaging"]:
         missing_upstream.append("packaging_details not supplied.")
     if payload.cultural_analysis is None:

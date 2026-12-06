@@ -102,6 +102,14 @@ def _execute_agent(db: Session, current_user: User, payload, runner, label: str)
         ) from exc
 
 
+@router.get("/provider-status")
+def get_llm_provider_status(current_user: User = Depends(get_current_user)):
+    """Return non-secret free-tier quota, cooldown, and cache availability status."""
+    from ..llm import get_provider_availability
+
+    return get_provider_availability()
+
+
 @router.post("/product-profiler/analyze", response_model=ProductProfilerOutput)
 def analyze_product_profile(
     payload: ProductProfilerInput,

@@ -92,15 +92,26 @@ class CriterionScore(BaseModel):
     rationale: str
 
 
+class DimensionAssessment(BaseModel):
+    dimension: str
+    label: str
+    status: str = Field(default="NOT_VERIFIED")  # SUPPORTED | PARTIAL | NOT_VERIFIED
+    evidence_count: int = 0
+    summary: str
+    gaps: Optional[str] = None
+
+
 class LocationRecommendationItem(BaseModel):
     location: str
     country: str = "India"
     suggested_cities: List[str] = Field(default_factory=list)
+    city_country_validated: bool = True
     rank: int = Field(..., ge=1)
     overall_suitability_score: Optional[float] = None
     evidence_coverage: float = Field(..., ge=0.0, le=1.0)
     confidence: EvidenceConfidence
     criterion_scores: List[CriterionScore] = Field(default_factory=list)
+    market_dimensions: List[DimensionAssessment] = Field(default_factory=list)
     why_selected: str
     matching_attributes: List[str] = Field(default_factory=list)
     supporting_findings: List[str] = Field(default_factory=list)

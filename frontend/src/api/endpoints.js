@@ -471,11 +471,25 @@ export async function previewProductAsset(productId, assetId) {
   return data
 }
 
+export async function getLocalVisionStatus() {
+  const { data } = await apiClient.get('/api/products/vision/status')
+  return data
+}
+
 export async function extractProductProfile(productId) {
   const { data } = await apiClient.post(
     `/api/products/${encodeURIComponent(productId)}/extract`,
     {},
-    { timeout: 60000 },
+    { timeout: 300000 },
+  )
+  return data
+}
+
+export async function reprocessProductImages(productId) {
+  const { data } = await apiClient.post(
+    `/api/products/${encodeURIComponent(productId)}/assets/images/reprocess`,
+    {},
+    { timeout: 300000 },
   )
   return data
 }

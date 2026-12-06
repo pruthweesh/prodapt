@@ -282,7 +282,8 @@ export function InteractiveLocationPicker({
 
   const handleManualAdd = (e) => {
     e.preventDefault()
-    if (!manualForm.state.trim() && !manualForm.city.trim()) return
+    const hasCountry = Boolean(manualForm.country.trim() && manualForm.country.trim().toLowerCase() !== 'india')
+    if (!manualForm.state.trim() && !manualForm.city.trim() && !hasCountry) return
     addLocationItem({
       ...manualForm,
       selection_source: isMandatoryStrategy ? 'MANUAL' : 'PREFERRED',
@@ -297,7 +298,7 @@ export function InteractiveLocationPicker({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="relative flex-1">
           <label htmlFor="loc-quick-search" className="block text-xs font-semibold text-slate-700">
-            Search State, City or District
+            Search Country, State, City or District
           </label>
           <div className="relative mt-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" />
@@ -306,7 +307,7 @@ export function InteractiveLocationPicker({
               type="text"
               value={searchQuery}
               onChange={(e) => handleSearch(e.target.value)}
-              placeholder="e.g. Bengaluru, Kochi, Coimbatore, Madurai, Guwahati…"
+              placeholder="e.g. Singapore, Tokyo, Paris, Bengaluru, Kochi…"
               className="w-full rounded-lg border border-[#cadbd2] bg-white py-2 pl-9 pr-3 text-sm focus:border-[#087A5B] focus:outline-none focus:ring-2 focus:ring-[#087A5B]/20"
             />
           </div>
@@ -413,7 +414,21 @@ export function InteractiveLocationPicker({
             id="man-country"
             type="text"
             value={manualForm.country}
-            onChange={(e) => setManualForm((p) => ({ ...p, country: e.target.value }))}
+            onChange={(e) => {
+              const nextCountry = e.target.value
+              setManualForm((p) => ({
+                ...p,
+                country: nextCountry,
+                state:
+                  nextCountry.trim().toLowerCase() === 'india'
+                    ? EXPANDED_INDIAN_STATES.includes(p.state)
+                      ? p.state
+                      : 'Karnataka'
+                    : EXPANDED_INDIAN_STATES.includes(p.state) && p.country.trim().toLowerCase() === 'india'
+                      ? ''
+                      : p.state,
+              }))
+            }}
             className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
           />
         </div>
@@ -421,18 +436,29 @@ export function InteractiveLocationPicker({
           <label htmlFor="man-state" className="block text-[11px] font-medium text-slate-600">
             State / Region
           </label>
-          <select
-            id="man-state"
-            value={manualForm.state}
-            onChange={(e) => setManualForm((p) => ({ ...p, state: e.target.value }))}
-            className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          >
-            {EXPANDED_INDIAN_STATES.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
+          {manualForm.country.trim().toLowerCase() === 'india' ? (
+            <select
+              id="man-state"
+              value={manualForm.state}
+              onChange={(e) => setManualForm((p) => ({ ...p, state: e.target.value }))}
+              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            >
+              {EXPANDED_INDIAN_STATES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id="man-state"
+              type="text"
+              value={manualForm.state}
+              onChange={(e) => setManualForm((p) => ({ ...p, state: e.target.value }))}
+              placeholder="Province / Region (optional)"
+              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+          )}
         </div>
         <div>
           <label htmlFor="man-district" className="block text-[11px] font-medium text-slate-600">

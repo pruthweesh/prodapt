@@ -16,6 +16,8 @@ from .schemas import (
     CompetitorComparableInput,
     CompetitorPriceComparison,
     FinancialScenario,
+    LandedCostComponent,
+    LandedCostModel,
     ProfitabilityMetrics,
 )
 
@@ -278,3 +280,94 @@ def build_channel_pricing_recommendations(
         )
 
     return recommendations, comparisons
+
+
+def build_landed_cost_model(
+    *,
+    source_currency: str,
+    target_currency: str,
+    manufacturing_cost: Optional[Decimal],
+    wholesale_price: Optional[Decimal],
+    retail_price: Optional[Decimal],
+    packaging_cost: Optional[Decimal] = None,
+    distribution_cost: Optional[Decimal] = None,
+    marketing_cost_per_unit: Optional[Decimal] = None,
+    is_cross_border: bool = True,
+    domain_key: str = "other_products",
+) -> LandedCostModel:
+    """Build transparent 17-component landed-cost and commercial-spread model without inventing margins."""
+    mfg_d = _q2(manufacturing_cost) if manufacturing_cost is not None else None
+    whs_d = _q2(wholesale_price) if wholesale_price is not None else None
+    ret_d = _q2(retail_price) if retail_price is not None else None
+
+    whs_spread = _q2(whs_d - mfg_d) if (whs_d is not None and mfg_d is not None) else None
+    whs_margin_pct = (
+        _q2((whs_spread / whs_d) * Decimal("100"))
+        if (whs_spread is not None and whs_d and whs_d > 0)
+        else None
+    )
+    ret_spread = _q2(ret_d - mfg_d) if (ret_d is not None and mfg_d is not None) else None
+    ret_margin_pct = (
+        _q2((ret_spread / ret_d) * Decimal("100"))
+        if (ret_spread is not None and ret_d and ret_d > 0)
+        else None
+    )
+    channel_spread = _q2(ret_d - whs_d) if (ret_d is not None and whs_d is not None) else None
+
+    is_digital = domain_key == "software_and_digital"
+
+    def _comp(name: str, cat: str, status: str, amt: Optional[Decimal], curr: Optional[str], note: str) -> LandedCostComponent:
+        return LandedCostComponent(
+            component=name,
+            category=cat,
+            status=status,
+            amount=amt,
+            currency=curr,
+            notes=note,
+        )
+
+    pkg_d = _q2(packaging_cost) if packaging_cost is not None else None
+    dist_d = _q2(distribution_cost) if distribution_cost is not None else None
+    mkt_d = _q2(marketing_cost_per_unit) if marketing_cost_per_unit is not None else None
+
+    components: List[LandedCostComponent] = [
+        _comp("Ex-factory Manufacturing / Production COGS", "source_economics", "SUPPLIED" if mfg_d is not None else "UNVERIFIED_REQUIRED", mfg_d, source_currency if mfg_d is not None else None, "Supplied base production cost per unit." if mfg_d is not None else "Supply verified ex-factory unit cost."),
+        _comp("Origin Wholesale Reference Price", "source_economics", "SUPPLIED" if whs_d is not None else "UNVERIFIED_REQUIRED", whs_d, source_currency if whs_d is not None else None, "Supplied B2B/wholesale reference." if whs_d is not None else "Not supplied separately."),
+        _comp("Origin / Baseline Retail Reference Price", "source_economics", "SUPPLIED" if ret_d is not None else "UNVERIFIED_REQUIRED", ret_d, source_currency if ret_d is not None else None, "Supplied list retail reference." if ret_d is not None else "Not supplied."),
+        _comp("Domestic Ex-Factory Retail Gross Spread", "source_economics", "CALCULATED_REFERENCE" if ret_spread is not None else "UNVERIFIED_REQUIRED", ret_spread, source_currency if ret_spread is not None else None, f"Baseline retail list minus manufacturing COGS ({ret_margin_pct}% ex-factory spread; NOT export net margin)." if ret_spread is not None else "Requires both retail price and manufacturing cost."),
+        _comp("Wholesale-to-Retail Channel Spread", "source_economics", "CALCULATED_REFERENCE" if channel_spread is not None else "UNVERIFIED_REQUIRED", channel_spread, source_currency if channel_spread is not None else None, "Baseline spread between retail list and wholesale reference." if channel_spread is not None else "Requires both wholesale and retail reference prices."),
+        _comp("Export / Protective Packaging & Crating (ISPM-15)", "packaging_prep", "SUPPLIED" if pkg_d is not None else ("CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED"), pkg_d, source_currency if pkg_d is not None else None, "Not applicable to cloud SaaS." if is_digital and pkg_d is None else ("Supplied packaging cost." if pkg_d is not None else "Quote heavy-duty shock/moisture crating or export packaging.")),
+        _comp("Origin Inland Drayage & Port Handling", "origin_logistics", "CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED", None, None, "Digital delivery." if is_digital else "Obtain factory-to-port trucking and THC quote in origin currency."),
+        _comp("Export Customs Clearance & Documentation", "origin_logistics", "CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED", None, None, "Digital delivery." if is_digital else "Verify export declaration, certificate of origin, and inspection fees."),
+        _comp("International Sea / Air Freight", "international_freight", "SUPPLIED" if dist_d is not None else ("CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED"), dist_d, source_currency if dist_d is not None else None, "Digital delivery." if is_digital else ("Supplied distribution estimate." if dist_d is not None else "Obtain volume/weight freight quote (CBM & kg breakdown required).")),
+        _comp("Marine / Transit Cargo Insurance", "international_freight", "CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED", None, None, "Not required for SaaS." if is_digital else "Quote all-risk transit insurance against breakage/loss."),
+        _comp("Import Customs Duties & Tariff (HS-Code Specific)", "destination_duties", "CALCULATED_REFERENCE" if not is_cross_border or is_digital else "UNVERIFIED_REQUIRED", None, None, "Domestic trade / digital service." if (not is_cross_border or is_digital) else f"Verify applicable HS tariff schedule in target market ({target_currency})."),
+        _comp("Destination Port Handling & Demurrage Reserve", "destination_logistics", "CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED", None, None, "Digital delivery." if is_digital else "Verify destination terminal handling, customs exam, and storage fees."),
+        _comp("Import VAT / GST & Indirect Tax Burden", "destination_duties", "UNVERIFIED_REQUIRED", None, None, f"Confirm local GST/VAT rate in target jurisdiction ({target_currency})."),
+        _comp("Destination Inland Freight & Heavy Rigging / Last-Mile", "destination_logistics", "CALCULATED_REFERENCE" if is_digital else "UNVERIFIED_REQUIRED", None, None, "Cloud delivery." if is_digital else "Quote white-glove/liftgate delivery or warehouse-to-buyer transport."),
+        _comp("Compliance Testing, Labeling & Localization Costs", "regulatory_setup", "UNVERIFIED_REQUIRED", None, None, "Budget statutory labels, importer-of-record filings, and safety/privacy checks."),
+        _comp("Channel Partner / Importer / Gallery Margin", "commercial_channel", "UNVERIFIED_REQUIRED", None, None, "Agree importer/distributor/retail trade discount structure before setting local MRP."),
+        _comp("Marketing, FX Conversion & Breakage Contingency", "commercial_risk", "SUPPLIED" if mkt_d is not None else "UNVERIFIED_REQUIRED", mkt_d, source_currency if mkt_d is not None else None, "Supplied marketing unit budget; add FX and claims reserve." if mkt_d is not None else "Include FX buffer, demo/pilot marketing, and transit-damage contingency."),
+    ]
+    unverified_cnt = sum(1 for c in components if c.status == "UNVERIFIED_REQUIRED")
+    export_verified = (unverified_cnt == 0 and mfg_d is not None and ret_d is not None)
+    note = (
+        f"Supplied origin figures in {source_currency} give an exact ex-factory spread only; "
+        f"{unverified_cnt} landed-cost / destination trade components remain unverified before true {target_currency} net export margin can be guaranteed."
+    )
+    return LandedCostModel(
+        source_currency=source_currency,
+        target_currency=target_currency,
+        unit_manufacturing_cost=mfg_d,
+        wholesale_reference_price=whs_d,
+        retail_reference_price=ret_d,
+        domestic_wholesale_spread=whs_spread,
+        domestic_wholesale_margin_pct=whs_margin_pct,
+        domestic_retail_spread=ret_spread,
+        domestic_retail_gross_margin_pct=ret_margin_pct,
+        wholesale_to_retail_spread=channel_spread,
+        export_net_margin_verified=export_verified,
+        unverified_cost_count=unverified_cnt,
+        components=components,
+        interpretation_note=note,
+    )

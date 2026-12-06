@@ -18,6 +18,8 @@ import { StatusBadge } from '../common/StatusBadge'
 
 export const DEFAULT_INDIA_CENTER = [22.5937, 78.9629]
 export const DEFAULT_INDIA_ZOOM = 5
+export const DEFAULT_WORLD_CENTER = [20.0, 15.0]
+export const DEFAULT_WORLD_ZOOM = 2
 export const DEFAULT_OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 export const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -63,11 +65,12 @@ function MapClickHandler({ onMapClick, interactive }) {
   return null
 }
 
-function MapViewportController({ focusCoordinates, validLocations, fitTrigger, resetTrigger }) {
+function MapViewportController({ focusCoordinates, validLocations, fitTrigger, resetTrigger, worldResetTrigger }) {
   const map = useMap()
   const lastFocusKeyRef = useRef(null)
   const lastFitRef = useRef(0)
   const lastResetRef = useRef(0)
+  const lastWorldResetRef = useRef(0)
 
   useEffect(() => {
     if (!focusCoordinates) return
@@ -104,6 +107,12 @@ function MapViewportController({ focusCoordinates, validLocations, fitTrigger, r
     map.setView?.(DEFAULT_INDIA_CENTER, DEFAULT_INDIA_ZOOM)
   }, [resetTrigger, map])
 
+  useEffect(() => {
+    if (!worldResetTrigger || worldResetTrigger === lastWorldResetRef.current) return
+    lastWorldResetRef.current = worldResetTrigger
+    map.setView?.(DEFAULT_WORLD_CENTER, DEFAULT_WORLD_ZOOM)
+  }, [worldResetTrigger, map])
+
   return null
 }
 
@@ -127,6 +136,7 @@ export function LocationMap({
   const [tileState, setTileState] = useState('loading') // 'loading' | 'ready' | 'error'
   const [fitTrigger, setFitTrigger] = useState(0)
   const [resetTrigger, setResetTrigger] = useState(0)
+  const [worldResetTrigger, setWorldResetTrigger] = useState(0)
 
   const resolvedTileUrl = (typeof tileUrl === 'string' && tileUrl.trim()) || DEFAULT_OSM_TILE_URL
 
@@ -196,6 +206,14 @@ export function LocationMap({
           )}
           <button
             type="button"
+            onClick={() => setWorldResetTrigger((c) => c + 1)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Compass className="size-3" />
+            World View
+          </button>
+          <button
+            type="button"
             onClick={() => setResetTrigger((c) => c + 1)}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
           >
@@ -233,8 +251,8 @@ export function LocationMap({
         className={`relative isolate z-0 w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100 ${heightClass}`}
       >
         <MapContainer
-          center={DEFAULT_INDIA_CENTER}
-          zoom={DEFAULT_INDIA_ZOOM}
+          center={validLocations.length > 0 ? [validLocations[0].latitude, validLocations[0].longitude] : DEFAULT_INDIA_CENTER}
+          zoom={validLocations.length > 0 ? 5 : DEFAULT_INDIA_ZOOM}
           scrollWheelZoom
           zoomControl
           dragging
@@ -253,6 +271,7 @@ export function LocationMap({
             validLocations={validLocations}
             fitTrigger={fitTrigger}
             resetTrigger={resetTrigger}
+            worldResetTrigger={worldResetTrigger}
           />
 
           {validLocations.map((loc, idx) => {

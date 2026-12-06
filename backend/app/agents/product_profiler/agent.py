@@ -200,7 +200,11 @@ def _merge_with_db_product(
     elif existing_market is None and uc_facts.get("current_markets"):
         cm = uc_facts["current_markets"]
         existing_market = ", ".join(cm) if isinstance(cm, list) else str(cm)
+    elif existing_market is None and (uc_facts.get("origin_location") or uc_facts.get("origin_country")):
+        existing_market = str(uc_facts.get("origin_location") or uc_facts.get("origin_country"))
 
+    meta_dict = (db_product.product_metadata or {}) if db_product and isinstance(db_product.product_metadata, dict) else {}
+    manual_curr_locked = bool(meta_dict.get("manual_currency") or (db_product is not None and db_product.base_price is not None))
     raw_price = _pick(
         payload.current_selling_price,
         db_product.base_price if db_product else None,
@@ -213,8 +217,10 @@ def _merge_with_db_product(
         except Exception:
             selling_price = None
 
-    currency = _pick(payload.currency, db_product.currency if db_product else None, "currency")
-    packaging_details = payload.packaging_details or _pick(None, None, "packaging_materials") or _pick(None, None, "package_size")
+    currency = payload.currency or (
+        db_product.currency if (db_product is not None and manual_curr_locked and db_product.currency) else None
+    ) or uc_facts.get("currency") or (db_product.currency if db_product else None)
+    packaging_details = payload.packaging_details or _pick(None, None, "packaging_materials") or _pick(None, None, "package_size") or _pick(None, None, "dimensions")
     target_audience = payload.current_target_audience or _pick(None, None, "target_customers")
     manufacturing = payload.manufacturing_or_sourcing or _pick(None, None, "manufacturing_info")
 
@@ -361,11 +367,18 @@ def _derive_price_positioning(price: Optional[Decimal], currency: Optional[str])
             verified=False,
             note="Selling price was not supplied; price is not estimated.",
         )
-    curr = (currency or "INR").upper()
+    curr = (currency or "UNSPECIFIED").upper()
     if curr == "INR":
         if price <= Decimal("25"):
             band = "mass_market_entry"
         elif price <= Decimal("150"):
+            band = "mid_market"
+        else:
+            band = "premium"
+    elif curr == "CNY":
+        if price <= Decimal("200"):
+            band = "mass_market_entry"
+        elif price <= Decimal("1500"):
             band = "mid_market"
         else:
             band = "premium"
@@ -376,7 +389,7 @@ def _derive_price_positioning(price: Optional[Decimal], currency: Optional[str])
         value=band,
         provenance=FieldProvenance.USER_SUPPLIED,
         verified=True,
-        note=f"Derived deterministically from user-supplied price ({price} {curr}).",
+        note=f"Derived deterministically from supplied price ({price} {curr}).",
     )
 
 

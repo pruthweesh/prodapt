@@ -32,6 +32,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["products"])
 
 
+@router.get("/vision/status")
+def get_local_vision_status(
+    current_user: User = Depends(get_current_user),
+):
+    """Return local Ollama vision readiness, installed model status, and provider priority."""
+    from ..services.local_vision_service import check_ollama_health
+
+    health = check_ollama_health()
+    health["provider_priority"] = product_profile_service._get_vision_provider_priority()
+    return health
+
+
 @router.get("/", response_model=ProductListResponse)
 def list_products(
     limit: int = Query(default=50, ge=1, le=200),
@@ -97,7 +109,7 @@ async def create_product_from_documents_endpoint(
     category: Optional[str] = Form(default=None),
     description: Optional[str] = Form(default=None),
     base_price: Optional[str] = Form(default=None),
-    currency: str = Form(default="INR"),
+    currency: Optional[str] = Form(default=None),
     custom_attributes_json: Optional[str] = Form(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -200,6 +212,8 @@ def update_product(
     meta_copy = dict(updates.get("product_metadata") or product.product_metadata or {})
     if "name" in updates and updates["name"]:
         meta_copy["auto_named_from_documents"] = False
+    if "currency" in updates and updates["currency"]:
+        meta_copy["manual_currency"] = True
     approved_ext = [
         k for k in (meta_copy.get("_approved_extracted_fields") or [])
         if k not in updates
@@ -421,6 +435,19 @@ def extract_product_profile_endpoint(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    product = _get_owned_product(db, product_id, current_user)
+    return product_profile_service.extract_and_consolidate_profile(
+        db, product=product, run_extraction=True
+    )
+
+
+@router.post("/{product_id}/assets/images/reprocess")
+def reprocess_product_images_endpoint(
+    product_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Re-run image intelligence across uploaded product images cleanly (using cache & retry rules)."""
     product = _get_owned_product(db, product_id, current_user)
     return product_profile_service.extract_and_consolidate_profile(
         db, product=product, run_extraction=True

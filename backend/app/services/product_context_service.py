@@ -158,9 +158,12 @@ def build_unified_product_context(
     elif isinstance(job_selected, list) and job_selected:
         resolved_targets = list(job_selected)
     elif job is not None and (job_state or job_city):
+        from .geography_service import infer_target_country
+
+        inferred_c = infer_target_country(str(job_state or job_city), state=job_state, default="India")
         resolved_targets = [
             {
-                "country": "India",
+                "country": inferred_c,
                 "state": job_state,
                 "city": job_city,
                 "is_mandatory": job_strategy == "MANDATORY_TARGET_LOCATION",
@@ -255,6 +258,11 @@ def build_unified_product_context(
         "assets": asset_reports,
         "image_notes": image_notes,
         "document_excerpts": document_excerpts,
+        "commercial_financials": profile_snapshot.get("commercial_financials") or {},
+        "extraction_manifest": profile_snapshot.get("extraction_manifest") or [],
+        "extraction_summary": profile_snapshot.get("extraction_summary") or {},
+        "image_intelligence": profile_snapshot.get("image_intelligence") or {},
+        "document_derived_facts": profile_snapshot.get("document_derived_facts") or {},
         "existing_markets": (
             confirmed_facts.get("current_markets")
             or approved_extracted_facts.get("current_markets")

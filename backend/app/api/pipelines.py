@@ -62,9 +62,16 @@ class SelectedLocationInput(BaseModel):
     @model_validator(mode="after")
     def require_state_or_coordinates(self) -> "SelectedLocationInput":
         has_admin = bool((self.state or "").strip() or (self.city or "").strip() or (self.district or "").strip())
+        has_explicit_country = (
+            "country" in self.model_fields_set
+            and bool((self.country or "").strip())
+            and (self.country or "").strip().lower() != "india"
+        )
         has_coords = self.latitude is not None and self.longitude is not None
-        if not has_admin and not has_coords:
-            raise ValueError("Each selected location must specify at least a state/city/district or valid coordinates.")
+        if not has_admin and not has_explicit_country and not has_coords:
+            raise ValueError(
+                "Each selected location must specify at least a state/city/district, non-India country, or valid coordinates."
+            )
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("Both latitude and longitude must be provided together.")
         return self
@@ -310,13 +317,31 @@ def start_pipeline(
     effective_state = payload.target_state
     effective_city = payload.target_city
 
-    if not effective_state and mandatory_locs:
-        effective_state = mandatory_locs[0].get("state") or mandatory_locs[0].get("city")
-        effective_city = effective_city or mandatory_locs[0].get("city")
-    elif not effective_state and serialized_locations and strategy == "MANDATORY_TARGET_LOCATION":
-        effective_state = serialized_locations[0].get("state") or serialized_locations[0].get("city")
-        effective_city = effective_city or serialized_locations[0].get("city")
-        serialized_locations[0]["is_mandatory"] = True
+    if strategy == "DISCOVER_BEST_MARKETS":
+        # Strategy A (Discover Best Markets) must never inherit stale/mandatory Strategy B targets.
+        serialized_locations = [
+            {**loc, "is_mandatory": False}
+            for loc in serialized_locations
+            if not loc.get("is_mandatory")
+        ]
+        effective_state = None
+        effective_city = None
+    else:
+        if not effective_state and mandatory_locs:
+            effective_state = (
+                mandatory_locs[0].get("state")
+                or mandatory_locs[0].get("city")
+                or mandatory_locs[0].get("country")
+            )
+            effective_city = effective_city or mandatory_locs[0].get("city")
+        elif not effective_state and serialized_locations and strategy == "MANDATORY_TARGET_LOCATION":
+            effective_state = (
+                serialized_locations[0].get("state")
+                or serialized_locations[0].get("city")
+                or serialized_locations[0].get("country")
+            )
+            effective_city = effective_city or serialized_locations[0].get("city")
+            serialized_locations[0]["is_mandatory"] = True
 
     if strategy == "MANDATORY_TARGET_LOCATION" and not effective_state and not serialized_locations:
         raise HTTPException(

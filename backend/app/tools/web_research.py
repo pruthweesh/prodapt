@@ -300,6 +300,44 @@ _OFFICIAL_AUTHORITY_SET = frozenset(
     {"OFFICIAL_GOVERNMENT", "OFFICIAL_REGULATORY", "OFFICIAL_STANDARDS_BODY"}
 )
 
+_NOISY_SCRAPER_HOSTS = (
+    "rocketreach.co",
+    "zoominfo.com",
+    "apollo.io",
+    "lusha.com",
+    "signalhire.com",
+    "contactout.com",
+    "kaspr.io",
+    "skrapp.io",
+    "hunter.io",
+    "leadiq.com",
+)
+
+_NON_FMCG_NOISE_MARKERS = (
+    "detergent",
+    "laundry soap",
+    "dishwash",
+    "toothpaste",
+    "shampoo",
+    "hair oil",
+    "fmcg distributor",
+    "kirana",
+)
+
+_FMCG_CATEGORY_MARKERS = (
+    "food",
+    "beverage",
+    "snack",
+    "biscuit",
+    "spice",
+    "cosmetic",
+    "personal care",
+    "soap",
+    "beauty",
+    "fmcg",
+    "grocery",
+)
+
 
 @dataclass(frozen=True)
 class ExternalResearchResult:
@@ -790,7 +828,35 @@ def _freshness_priority_rank(freshness_status: str) -> int:
 
 def _sanitize_snippet(text: str) -> str:
     cleaned = _TAG_BREAKOUT_RE.sub("[TAG_REMOVED]", text or "")
+    cleaned = re.sub(r"[#*_`]+", " ", cleaned)
+    cleaned = re.sub(r"\s*\|\s*", " ", cleaned)
     return " ".join(cleaned.split())[:600]
+
+
+def _is_noisy_or_off_domain_result(
+    *,
+    url: str,
+    title: str,
+    snippet: str,
+    category: Optional[str] = None,
+    product_name: Optional[str] = None,
+) -> bool:
+    """Filter out directory/contact scrapers and blatant FMCG cross-domain pollution."""
+    host = _extract_domain(url)
+    if host and _matches_host(host, _NOISY_SCRAPER_HOSTS):
+        return True
+    blob = f"{title} {snippet}".lower()
+    if "get email" in blob and "phone" in blob and ("ceo" in blob or "director" in blob or "employees" in blob):
+        return True
+    cat_prod = f"{category or ''} {product_name or ''}".lower()
+    is_fmcg_product = any(tok in cat_prod for tok in _FMCG_CATEGORY_MARKERS)
+    if cat_prod and not is_fmcg_product:
+        if any(m in blob for m in _NON_FMCG_NOISE_MARKERS):
+            # Reject only when snippet does not meaningfully overlap product subject terms
+            subj_tokens = [w for w in re.findall(r"[a-z]{4,}", cat_prod) if w not in ("product", "export", "market")]
+            if not any(tok in blob for tok in subj_tokens[:4]):
+                return True
+    return False
 
 
 def _detect_external_contradictions(results: List[ExternalResearchResult]) -> Tuple[bool, Optional[str]]:
@@ -839,6 +905,7 @@ def _extract_raw_search_entries(
     max_results: int,
     agent_role: str,
     product_name: Optional[str] = None,
+    category: Optional[str] = None,
 ) -> ExternalResearchBundle:
     global _last_external_call_ts
     now_dt = datetime.now(timezone.utc)
@@ -934,6 +1001,7 @@ def _extract_raw_search_entries(
         stale_count = 0
         unknown_date_count = 0
         duplicate_url_count = 0
+        filtered_noise_count = 0
 
         for entry in (resp or {}).get("results") or []:
             url = str(entry.get("url") or "").strip()
@@ -946,13 +1014,23 @@ def _extract_raw_search_entries(
             if not is_valid_http_url(url):
                 invalid_url_count += 1
                 continue
+            title_raw = str(entry.get("title") or "External Web Source").strip()
+            if _is_noisy_or_off_domain_result(
+                url=url,
+                title=title_raw,
+                snippet=snippet,
+                category=category,
+                product_name=product_name,
+            ):
+                filtered_noise_count += 1
+                continue
             norm_url = normalize_external_url(url)
             if norm_url in seen_urls:
                 duplicate_url_count += 1
                 continue
             seen_urls.add(norm_url)
 
-            title = str(entry.get("title") or "External Web Source").strip()
+            title = _sanitize_snippet(title_raw)[:200] or "External Web Source"
             pub_date = entry.get("published_date") or entry.get("publishedDate")
             pub_date_str = str(pub_date).strip()[:32] if pub_date else None
             raw_content = str(entry.get("raw_content") or "").strip()
@@ -1030,6 +1108,10 @@ def _extract_raw_search_entries(
             )
         if duplicate_url_count > 0:
             limitations.append(f"Deduplicated {duplicate_url_count} duplicate/tracking-parameter URL variation(s).")
+        if filtered_noise_count > 0:
+            limitations.append(
+                f"Filtered out {filtered_noise_count} low-relevance directory/off-domain search hit(s)."
+            )
         if stale_count > 0:
             msg = f"{stale_count} external source(s) may be outdated for time-sensitive claims."
             warnings.append(msg)
@@ -1143,22 +1225,22 @@ def build_agent_research_query(
     if resolved_country.lower() != "india":
         import re as _re
 
-        domain_facet = " ".join(_re.sub(r"\bIndia\b", "", domain_facet, flags=_re.I).split())
-        secondary_facet = " ".join(_re.sub(r"\bIndia\b", "", secondary_facet, flags=_re.I).split())
+        domain_facet = " ".join(_re.sub(r"\b(?:India|Indian|kirana|FSSAI|IndiaMART|GST)\b", "", domain_facet, flags=_re.I).split())
+        secondary_facet = " ".join(_re.sub(r"\b(?:India|Indian|kirana|FSSAI|IndiaMART|GST)\b", "", secondary_facet, flags=_re.I).split())
 
     extras = " ".join(str(x).strip() for x in (key_terms or []) if x and str(x).strip())[:90]
 
     role_templates = {
         "product_profiler": f"{subject} market standards specifications attributes {domain_facet} {resolved_country}",
-        "location_recommender": f"{subject} market demand competition retail trends {secondary_facet} {geo}",
+        "location_recommender": f"{subject} import market demand competition trade barriers retail channels {secondary_facet} {geo}",
         "cultural_analyst": f"{subject} consumer preferences cultural adoption language buying habits {geo}",
         "success_analog_advisor": f"{subject} brand expansion case study market entry {geo}",
         "creative_modifier": f"{subject} product positioning language localization consumer appeal {geo}",
         "visual_adaptation": f"{subject} labeling packaging design requirements {reg_ctx.search_terms} {geo}",
-        "geo_intelligence": f"{geo} retail trade demographics distribution hubs infrastructure {cat or subject}",
-        "compliance_validator": f"{cat or subject} {reg_ctx.search_terms} official regulations compliance {geo}",
-        "risk_simulator": f"{subject} import supply chain regulatory market risks {secondary_facet} {geo}",
-        "business_growth_optimizer": f"{subject} pricing channels distribution margins {domain.research_facets[2] if len(domain.research_facets) > 2 else domain_facet} {geo}",
+        "geo_intelligence": f"{geo} maritime ports freight logistics distribution corridors retail hubs {cat or subject}",
+        "compliance_validator": f"{cat or subject} {reg_ctx.search_terms} official regulations customs compliance {geo}",
+        "risk_simulator": f"{subject} import tariffs breakage supply chain regulatory risks {secondary_facet} {geo}",
+        "business_growth_optimizer": f"{subject} landed cost wholesale retail pricing channels distribution margins {domain.research_facets[2] if len(domain.research_facets) > 2 else domain_facet} {geo}",
     }
     base = role_templates.get(agent_role, f"{subject} market analysis {domain_facet} {geo}")
     combined = f"{base} {extras}".strip()
@@ -1189,4 +1271,5 @@ def research_for_agent_role(
         max_results=max_results,
         agent_role=agent_role,
         product_name=product_name,
+        category=category,
     )
