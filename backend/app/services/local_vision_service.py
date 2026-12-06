@@ -624,8 +624,9 @@ def _call_ollama_vision_single(
         {
             "role": "system",
             "content": (
-                "Inspect uploaded product images concisely and honestly. Output ONLY one valid JSON object. "
-                "Fill all required fields using ONLY directly visible features (1 concise sentence per string/item). "
+                "Inspect uploaded product images concisely and honestly. Output valid JSON only. "
+                "Max 12 words per string field; max 3 short items (under 8 words each) per array; "
+                "leave optional secondary arrays [] if not clearly visible. "
                 "Separate DIRECT visual observations from model interpretations and guesses. "
                 "NEVER claim exact weight, physical dimensions, unit cost, chemical/mineral composition, "
                 "manufacturing technique authenticity, or historical/country origin is verified from a photograph alone."
@@ -649,7 +650,7 @@ def _call_ollama_vision_single(
         "options": {
             "temperature": 0.1,
             "num_ctx": 2048,
-            "num_predict": 800,
+            "num_predict": 600,
         },
         "messages": messages,
     }
@@ -756,14 +757,10 @@ def analyze_image_with_local_ollama(
             except Exception:
                 pass
         prompt = (
-            f"Analyze uploaded product image view '{v['view_label']}' of {len(views)} "
-            f"(filename: {original_filename}, role: {role_or_category}, resolution: {v['crop_width']}x{v['crop_height']}).\n"
-            "Describe object identity/category, shape/structure, visible proportions, apparent material look, "
-            "surface texture, colours & finishes, decorative elements, visible manufacturing cues, patterns, "
-            "cultural/artistic visual motifs (WITHOUT claiming verified deity/religion/origin), visible damage/defects, "
-            "packaging if visible, and readable text.\n"
-            "Always list what CANNOT be verified from a photo (weight, mm dimensions, cost, chemical/mineral authenticity) "
-            "inside unknown_unverifiable_from_image."
+            f"Analyze view '{v['view_label']}' of {len(views)} "
+            f"(file: {original_filename}, role: {role_or_category}, {v['crop_width']}x{v['crop_height']}). "
+            "Report only directly visible shape, material look, texture, colours, motifs, defects, and text; "
+            "list non-visual properties (weight, dimensions, cost, material purity) in unknown_unverifiable_from_image."
         )
         try:
             obs = _call_ollama_vision_single(
