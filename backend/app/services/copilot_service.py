@@ -360,15 +360,18 @@ def _tool_get_product_context(
         "contradictions": unified.get("contradictions"),
         "missing_information": unified.get("missing_information"),
         "impacted_analyses": unified.get("impacted_analyses"),
+        "commercial_financials": unified.get("commercial_financials"),
+        "image_intelligence": unified.get("image_intelligence"),
+        "extraction_manifest": unified.get("extraction_manifest"),
         "assets": unified.get("assets"),
         "document_excerpts": unified.get("document_excerpts"),
         "image_notes": unified.get("image_notes"),
         "variants": [
             {
                 "id": str(v.id),
-                "name": v.variant_name,
-                "target_location": v.target_location,
-                "adapted_attributes": v.adapted_attributes,
+                "name": getattr(v, "name", None) or getattr(v, "variant_name", None),
+                "localization_metadata": getattr(v, "localization_metadata", None),
+                "adapted_attributes": getattr(v, "attributes", None) or getattr(v, "adapted_attributes", None),
             }
             for v in variants[:10]
         ],
@@ -446,6 +449,9 @@ def _tool_get_pipeline_context(
                 "keep_unchanged": (od.get("keep_unchanged") or [])[:5],
                 "cross_agent_conflicts": (od.get("cross_agent_conflicts") or [])[:4],
                 "strategy_b_adaptation_proposal": od.get("strategy_b_adaptation_proposal"),
+                "strategy_b_value_discovery": od.get("strategy_b_value_discovery"),
+                "strategy_b_opportunity_portfolio": (od.get("strategy_b_opportunity_portfolio") or [])[:4],
+                "landed_cost_model": od.get("landed_cost_model"),
                 "distribution_strategy": [
                     {
                         "channel": d.get("channel"),
@@ -1251,7 +1257,7 @@ def _gather_adaptive_context(
         and len(kb_chunks) < 2
         and is_external_research_configured()
     ):
-        loc_hint = conv.target_location or "India"
+        loc_hint = conv.target_location or ((product_ctx or {}).get("target_locations") or [{}])[0].get("country") or ""
         prod_hint = product_ctx.get("name", "") if product_ctx else ""
         web_query = " ".join(p for p in (prod_hint, sanitized_query[:160], loc_hint) if p)
         web_results = search_external_market_context(web_query, max_results=3)
@@ -1264,6 +1270,7 @@ def _gather_adaptive_context(
                         source_title=web.title,
                         source_url=web.url,
                         publisher=web.publisher or None,
+                        publication_date=web.published_date,
                         authority_category=web.authority_category,
                         quality_label=web.quality_label,
                         freshness_status=web.freshness_status,

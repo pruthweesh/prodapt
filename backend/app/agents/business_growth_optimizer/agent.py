@@ -258,6 +258,10 @@ def run_business_growth_optimizer(
     def _to_dec(val: Any) -> Optional[Decimal]:
         if val is None or val == "":
             return None
+        if isinstance(val, dict):
+            val = val.get("original_amount") if val.get("original_amount") is not None else val.get("amount")
+            if val is None or val == "":
+                return None
         try:
             return Decimal(str(val).replace(",", "").strip())
         except (InvalidOperation, ValueError):
@@ -270,11 +274,21 @@ def run_business_growth_optimizer(
     eff_manufacturing_cost = (
         payload.manufacturing_cost
         if payload.manufacturing_cost is not None
-        else (_to_dec(comm_fin.get("manufacturing_cost")) or _to_dec(prod.get("manufacturing_cost")))
+        else (_to_dec(comm_fin.get("manufacturing_cost_amount") or comm_fin.get("manufacturing_cost")) or _to_dec(prod.get("manufacturing_cost")))
     )
-    eff_wholesale_price = _to_dec(extra_ctx.get("wholesale_price")) or _to_dec(comm_fin.get("wholesale_price")) or _to_dec(prod.get("wholesale_price"))
-    if prod.get("selling_price") is None and comm_fin.get("selling_price") is not None:
-        prod["selling_price"] = _to_dec(comm_fin.get("selling_price"))
+    eff_wholesale_price = (
+        _to_dec(extra_ctx.get("wholesale_price"))
+        or _to_dec(comm_fin.get("wholesale_price_amount") or comm_fin.get("wholesale_price"))
+        or _to_dec(prod.get("wholesale_price"))
+    )
+    comm_sell = (
+        comm_fin.get("selling_price_amount")
+        or comm_fin.get("retail_price_amount")
+        or comm_fin.get("selling_price")
+        or comm_fin.get("retail_price")
+    )
+    if prod.get("selling_price") is None and comm_sell is not None:
+        prod["selling_price"] = _to_dec(comm_sell)
     if (not prod.get("currency") or prod["currency"] == "INR") and comm_fin.get("currency") and str(comm_fin.get("currency")).upper() != "INR":
         prod["currency"] = str(comm_fin["currency"]).upper()
 
@@ -286,7 +300,9 @@ def run_business_growth_optimizer(
         category_profile_key=cat_profile.key,
     )
     state, city, display_location = _resolve_location(payload)
-    target_country = infer_target_country(display_location, state=state)
+    uc_targets = (uc_early or {}).get("target_locations") or []
+    explicit_c = uc_targets[0].get("country") if (uc_targets and isinstance(uc_targets[0], dict)) else None
+    target_country = infer_target_country(display_location, state=state, explicit_country=explicit_c)
     merged_add_info = dict(prod.get("additional_info") or {})
     if isinstance(conf_early, dict):
         for k, v in conf_early.items():
@@ -524,14 +540,18 @@ def run_business_growth_optimizer(
         execution_mode = AgentExecutionMode.AI_GROUNDED
         if any(cid not in valid_cids for cid in llm_syn.cited_chunk_ids):
             warnings.append("Filtered out unverified chunk citations returned by LLM.")
-        overall_assessment = llm_syn.overall_business_assessment
-        priorities = llm_syn.market_entry_priorities
-        launch_seq = llm_syn.launch_sequence
+        overall_assessment = (
+            llm_syn.overall_business_assessment
+            if not _detect_unsupported_claims([llm_syn.overall_business_assessment])
+            else f"Market expansion assessment for '{prod['name']}' in {display_location} (unverified health/certification phrasing withheld pending proof)."
+        )
+        priorities = [p for p in llm_syn.market_entry_priorities if not _detect_unsupported_claims([p])]
+        launch_seq = [s for s in llm_syn.launch_sequence if not _detect_unsupported_claims([s])]
         segments = llm_syn.target_customer_segments
         mkt_recs = [_rec(m, priority=ActionPriority.HIGH) for m in llm_syn.marketing_recommendations if not _detect_unsupported_claims([m])]
         acq_recs = [_rec(a) for a in llm_syn.acquisition_recommendations if not _detect_unsupported_claims([a])]
-        short_actions = [_rec(s, priority=ActionPriority.HIGH) for s in llm_syn.short_term_opportunities]
-        long_actions = [_rec(l, priority=ActionPriority.LOW) for l in llm_syn.long_term_opportunities]
+        short_actions = [_rec(s, priority=ActionPriority.HIGH) for s in llm_syn.short_term_opportunities if not _detect_unsupported_claims([s])]
+        long_actions = [_rec(l, priority=ActionPriority.LOW) for l in llm_syn.long_term_opportunities if not _detect_unsupported_claims([l])]
         business_risks.extend(r for r in llm_syn.business_risks if r not in business_risks)
         op_reqs = llm_syn.operational_requirements
     else:
@@ -707,6 +727,8 @@ def run_business_growth_optimizer(
         compliance_issues=compliance_issues,
         cultural_barriers=cultural_barriers,
         risk_blockers=risk_blockers,
+        product_contradictions=(uc_early or {}).get("contradictions"),
+        has_market_conflict=bool((ext_meta or {}).get("contradiction_detected")),
         confidence_value=conf.value,
     )
     if synthesis_result["filtered_cross_domain"]:

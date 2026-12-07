@@ -23,6 +23,8 @@ def _isolate_tests_from_live_llm_apis(monkeypatch):
     monkeypatch.setenv("LLM_PRIMARY", "offline-test-provider")
     monkeypatch.setenv("LLM_FALLBACK", "offline-test-provider")
     monkeypatch.setenv("LLM_CACHE", "0")
+    monkeypatch.setenv("LOCAL_VISION_ENABLED", "0")
+    monkeypatch.setenv("LOCAL_VISION_CACHE_ENABLED", "0")
     monkeypatch.setenv("ENABLE_NOMINATIM_REVERSE_GEOCODING", "0")
     monkeypatch.setenv("ENABLE_COPILOT_EXTERNAL_RESEARCH", "0")
 

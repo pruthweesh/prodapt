@@ -107,7 +107,8 @@ COUNTRY_DEFAULT_CITIES: Dict[str, List[str]] = {
     "Spain": ["Madrid", "Barcelona"],
     "Switzerland": ["Zurich", "Geneva"],
     "New Zealand": ["Auckland", "Wellington"],
-    "Brazil": ["Sao Paulo", "Rio de Janeiro"],
+    "Brazil": ["Sao Paulo", "Rio de Janeiro", "Brasilia"],
+    "South Africa": ["Johannesburg", "Cape Town", "Durban"],
     "Mexico": ["Mexico City", "Guadalajara"],
     "Norway": ["Oslo", "Bergen"],
     "Sweden": ["Stockholm", "Gothenburg"],
@@ -147,6 +148,8 @@ COUNTRY_ALIASES: Dict[str, str] = {
     "switzerland": "Switzerland",
     "new zealand": "New Zealand",
     "brazil": "Brazil",
+    "brasil": "Brazil",
+    "south africa": "South Africa",
     "norway": "Norway",
     "sweden": "Sweden",
     "morocco": "Morocco",
@@ -179,6 +182,9 @@ COUNTRY_DEFAULT_LANGUAGE: Dict[str, str] = {
     "Spain": "Spanish",
     "Switzerland": "German, French, and Italian",
     "New Zealand": "English",
+    "Brazil": "Portuguese (Brazilian)",
+    "South Africa": "English (with regional Zulu, Xhosa, or Afrikaans outreach where relevant)",
+    "Mexico": "Spanish",
 }
 
 COUNTRY_CURRENCY: Dict[str, str] = {
@@ -209,6 +215,9 @@ COUNTRY_CURRENCY: Dict[str, str] = {
     "New Zealand": "NZD",
     "Canada": "CAD",
     "China": "CNY",
+    "Brazil": "BRL",
+    "South Africa": "ZAR",
+    "Mexico": "MXN",
 }
 
 _STATE_LANGUAGE_MAP: Dict[str, str] = {
@@ -520,6 +529,55 @@ def get_country_regulatory_context(target_country: str, domain_key: str) -> Coun
             labeling_focus="Bahasa Indonesia usage/safety labels, importer registration details, and warranty/service disclosures",
             search_terms="Indonesia import SNI compliance labeling Ministry of Trade",
             retail_channel_note="local Indonesian distributors, authorized dealers, and regional digital marketplaces",
+        )
+
+    if cl == "united states":
+        if domain_key == "food_and_beverages":
+            return CountryRegulatoryContext(
+                country="United States",
+                primary_authority="US FDA / CBP / FTC (United States)",
+                framework_summary="FDA Prior Notice & FSVP food import clearance, FDA Nutrition Facts & allergen declarations (FALCPA + sesame), and FTC Fair Packaging & Labeling Act",
+                labeling_focus="English Nutrition Facts panel, allergen line, net quantity in US customary + metric, and US importer/distributor address",
+                search_terms="US FDA FSVP CBP food import labelling compliance",
+                retail_channel_note="specialty food importers, national natural grocers, and localized US D2C/Amazon channels",
+            )
+        return CountryRegulatoryContext(
+            country="United States",
+            primary_authority="US Customs and Border Protection (CBP) / CPSC / FTC",
+            framework_summary="US CBP HTS tariff entry & Country-of-Origin marking (19 CFR 134), CPSC product safety standards (where consumer/children goods apply), and state-level sales tax / Prop 65 (California) notices where applicable",
+            labeling_focus="Permanent English Country of Origin mark ('Made in ...'), safety warnings, net dimensions/weight, and FTC claim substantiation",
+            search_terms="US CBP HTS tariff Country of Origin 19 CFR 134 CPSC FTC compliance",
+            retail_channel_note="specialty galleries, wholesale trade distributors, and US e-commerce marketplaces",
+        )
+
+    if cl == "brazil":
+        return CountryRegulatoryContext(
+            country="Brazil",
+            primary_authority="Receita Federal / INMETRO / ANVISA (Brazil)",
+            framework_summary="Brazilian SISCOMEX import licensing & customs duties (II/IPI/PIS/COFINS/ICMS cascading taxes), INMETRO conformity (where regulated), and ANVISA clearance for food/cosmetics",
+            labeling_focus="Mandatory Brazilian Portuguese labeling, importer CNPJ details, tax classification (NCM code), and statutory safety disclosures",
+            search_terms="Brazil Receita Federal SISCOMEX INMETRO ANVISA import duty NCM compliance",
+            retail_channel_note="licensed Brazilian import distributors, metropolitan design/retail showrooms, and localized BRL channels",
+        )
+
+    if cl == "south africa":
+        return CountryRegulatoryContext(
+            country="South Africa",
+            primary_authority="SARS Customs / NRCS / SABS (South Africa)",
+            framework_summary="SARS Customs HS tariff & 15% import VAT assessment, NRCS Letter of Authority (regulated goods), and Consumer Protection Act (CPA) English trade descriptions",
+            labeling_focus="English statutory trade descriptions, country of origin, importer details, and safety/compliance marks where applicable",
+            search_terms="South Africa SARS customs tariff NRCS SABS Consumer Protection Act compliance",
+            retail_channel_note="regional importers in Gauteng/Western Cape, architectural/hospitality buyers, and South African retail partners",
+        )
+
+    if cl == "australia":
+        return CountryRegulatoryContext(
+            country="Australia",
+            primary_authority="Australian Border Force (ABF) / DAFF / ACCC (Australia)",
+            framework_summary="ABF import customs & 10% GST, DAFF strict biosecurity inspection (wooden crates/stone/plant packaging requiring ISPM-15/treatment proof), and ACCC Australian Consumer Law product safety",
+            labeling_focus="English consumer safety/care disclosures, country of origin, and ISPM-15 timber-packaging biosecurity compliance",
+            search_terms="Australia ABF DAFF biosecurity ISPM-15 ACCC import duty GST compliance",
+            retail_channel_note="urban interior galleries, licensed Australian distributors, and localized AUD D2C storefronts",
         )
 
     lang_label = resolve_display_language(c, target_country=c)

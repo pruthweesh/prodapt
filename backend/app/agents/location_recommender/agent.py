@@ -89,9 +89,30 @@ _STRATEGY_A_DIMENSIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("competition", "Competition", ("compet", "supplier", "substitute", "artisan", "gallery", "marketplace", "saturated", "niche")),
     ("commercial_feasibility", "Commercial feasibility", ("price", "margin", "willingness", "wholesale", "retail", "duty", "tariff", "cost", "pricing")),
     ("logistics", "Logistics", ("freight", "shipping", "container", "port", "crating", "weight", "kg", "breakage", "customs")),
+    ("local_resources", "Local resources & craftsmanship", ("material", "craft", "artisan", "supplier", "local", "manufacturing", "workshop", "talent")),
     ("regulatory_suitability", "Regulatory suitability", ("customs", "tariff", "hs code", "import", "regulation", "fumigation", "ispm", "compliance", "inspection")),
     ("cultural_product_suitability", "Cultural & product suitability", ("cultur", "heritage", "decor", "symbol", "feng shui", "guardian", "design", "tradition", "aesthetic")),
 )
+
+
+def _lookup_coordinates(location: str, cand_country: str) -> tuple[Optional[float], Optional[float]]:
+    from ...services.location_lookup_service import INDIA_STATE_CATALOG, INTERNATIONAL_LOCATION_CATALOG
+
+    loc_low = (location or "").strip().lower()
+    country_low = (cand_country or "").strip().lower()
+    for entry in INDIA_STATE_CATALOG:
+        if entry["state"].lower() == loc_low:
+            return float(entry["lat"]), float(entry["lon"])
+        for c in entry.get("cities") or []:
+            if c["name"].lower() == loc_low:
+                return float(c["lat"]), float(c["lon"])
+    for entry in INTERNATIONAL_LOCATION_CATALOG:
+        if entry["country"].lower() == country_low or entry["country"].lower() == loc_low or (entry.get("state") or "").lower() == loc_low:
+            return float(entry["lat"]), float(entry["lon"])
+        for c in entry.get("cities") or []:
+            if c["name"].lower() == loc_low:
+                return float(c["lat"]), float(c["lon"])
+    return None, None
 
 
 def _lookup_cities_for_location(location: str, cand_country: str, country_cities: Dict[str, List[str]]) -> List[str]:
@@ -248,7 +269,8 @@ def _resolve_candidates(
         kw in obj_low for kw in ("pan-india", "within india", "domestic india", "indian states")
     )
     wants_international = flexible_geography and not wants_domestic_india and (
-        bool(origin_low and origin_low != "india")
+        not origin_low
+        or origin_low != "india"
         or any(
             kw in obj_low
             for kw in (
@@ -469,8 +491,22 @@ def run_location_recommender(
     )
     use_flexible = payload.flexible_geography or bool(payload.expansion_strategy)
     excluded_all = list(payload.excluded_locations or [])
-    if not is_mandatory_strategy and origin_country and origin_country.lower() not in {x.lower() for x in excluded_all}:
-        excluded_all.append(origin_country)
+    origin_handling_note: Optional[str] = None
+    explicit_intl_goal = any(
+        kw in (eff_objective or "").lower()
+        for kw in ("international", "export", "foreign", "overseas", "cross-border", "global", "abroad")
+    ) or bool(origin_country and origin_country.lower() != "india")
+    if not is_mandatory_strategy and origin_country:
+        if explicit_intl_goal and origin_country.lower() not in {x.lower() for x in excluded_all}:
+            excluded_all.append(origin_country)
+            origin_handling_note = (
+                f"Origin country '{origin_country}' was excluded from Strategy A international candidates "
+                f"to align with cross-border expansion from {origin_country}."
+            )
+        else:
+            origin_handling_note = f"Origin country '{origin_country}' remains eligible unless explicitly excluded."
+    elif origin_country and is_mandatory_strategy:
+        origin_handling_note = f"Strategy B preserves user's mandatory destination regardless of origin country '{origin_country}'."
     candidates, warnings = _resolve_candidates(
         candidate_input,
         excluded_all,
@@ -691,6 +727,8 @@ def run_location_recommender(
                     supply_focus=cat_profile.supply_chain_focus,
                     risk_focus=cat_profile.risk_focus,
                 )
+                lat_v, lon_v = _lookup_coordinates(scored.location, cand_country)
+                item_lims = list((ext_meta or {}).get("evidence_limitations") or [])[:4]
                 if llm_syn is not None:
                     any_llm_used = True
                     sel_type, is_mand = _sel_meta(scored.location)
@@ -700,6 +738,8 @@ def run_location_recommender(
                             country=cand_country,
                             suggested_cities=suggested_cities,
                             city_country_validated=True,
+                            latitude=lat_v,
+                            longitude=lon_v,
                             rank=rank_idx,
                             overall_suitability_score=None,
                             evidence_coverage=0.0,
@@ -715,6 +755,7 @@ def run_location_recommender(
                             distribution_considerations=llm_syn.distribution_considerations,
                             risks=llm_syn.risks,
                             missing_evidence=scored.missing_evidence,
+                            limitations=item_lims,
                             selection_type=sel_type,
                             is_mandatory=is_mand,
                             assumptions=[
@@ -741,6 +782,8 @@ def run_location_recommender(
                             country=cand_country,
                             suggested_cities=suggested_cities,
                             city_country_validated=True,
+                            latitude=lat_v,
+                            longitude=lon_v,
                             rank=rank_idx,
                             overall_suitability_score=None,
                             evidence_coverage=0.0,
@@ -761,6 +804,7 @@ def run_location_recommender(
                             distribution_considerations=[cat_profile.supply_chain_focus],
                             risks=[cat_profile.risk_focus],
                             missing_evidence=scored.missing_evidence,
+                            limitations=item_lims,
                             selection_type=sel_type,
                             is_mandatory=is_mand,
                             assumptions=[
@@ -772,6 +816,24 @@ def run_location_recommender(
                             ],
                         )
                     )
+            # Rank preliminary markets transparently by external dimension & source evidence richness (never reverse-alphabetical)
+            def _prelim_rank_key(item: LocationRecommendationItem) -> tuple:
+                sup_dims = sum(1 for d in item.market_dimensions if d.status == "SUPPORTED")
+                part_dims = sum(1 for d in item.market_dimensions if d.status == "PARTIAL")
+                ev_hits = sum(d.evidence_count for d in item.market_dimensions)
+                return (
+                    0 if item.is_mandatory else 1,
+                    -sup_dims,
+                    -part_dims,
+                    -ev_hits,
+                    -len(item.supporting_findings),
+                )
+
+            if not is_mandatory_strategy:
+                preliminary_items.sort(key=_prelim_rank_key)
+                for idx_r, p_item in enumerate(preliminary_items, start=1):
+                    p_item.rank = idx_r
+
             if prelim_fallback_reasons:
                 warnings.append(f"LLM unavailable fallback active: {'; '.join(prelim_fallback_reasons)}")
             has_ext_prelim = bool(merged_prelim_ext and merged_prelim_ext.get("sources"))
@@ -781,12 +843,14 @@ def run_location_recommender(
                 evaluation_scope=evaluation_scope,
                 expansion_strategy=effective_strategy,
                 mandatory_target_preserved=is_mandatory_strategy,
+                origin_country_handling=origin_handling_note,
                 candidate_locations=candidates,
                 recommendations=preliminary_items,
                 insufficient_evidence=not has_ext_prelim,
                 confidence=EvidenceConfidence.LOW if has_ext_prelim else EvidenceConfidence.INSUFFICIENT,
                 citations=[CitationRead.model_validate(c) for c in all_citations_map.values()],
                 warnings=warnings,
+                limitations=list((merged_prelim_ext or {}).get("evidence_limitations") or []),
                 external_research_notes=merged_prelim_ext,
                 execution=AgentExecutionMeta(
                     agent_name="location_recommender",
@@ -948,6 +1012,10 @@ def run_location_recommender(
         item.selection_type = sel_type
         item.is_mandatory = is_mand
         item.city_country_validated = True
+        lat_v, lon_v = _lookup_coordinates(scored.location, cand_country)
+        item.latitude = lat_v
+        item.longitude = lon_v
+        item.limitations = list((ext_meta or {}).get("evidence_limitations") or [])[:4]
         if not item.market_dimensions:
             reg_ctx = get_country_regulatory_context(cand_country, domain_spec.domain_label)
             item.market_dimensions = _build_seven_dimensions(
@@ -979,12 +1047,14 @@ def run_location_recommender(
         evaluation_scope=evaluation_scope,
         expansion_strategy=effective_strategy,
         mandatory_target_preserved=is_mandatory_strategy,
+        origin_country_handling=origin_handling_note,
         candidate_locations=candidates,
         recommendations=recommendations,
         insufficient_evidence=False,
         confidence=top_confidence,
         citations=[CitationRead.model_validate(c) for c in all_citations_map.values()],
         warnings=warnings,
+        limitations=list((merged_scored_ext or {}).get("evidence_limitations") or []),
         external_research_notes=merged_scored_ext,
         execution=AgentExecutionMeta(
             agent_name="location_recommender",

@@ -35,6 +35,7 @@ from app.services.product_profile_service import (
 
 @pytest.fixture(autouse=True)
 def _clean_vision_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_VISION_ENABLED", "1")
     monkeypatch.setenv("LOCAL_VISION_CACHE_DIR", str(tmp_path / "vis_cache"))
     monkeypatch.setenv("LOCAL_VISION_CACHE_ENABLED", "1")
     clear_local_vision_cache()

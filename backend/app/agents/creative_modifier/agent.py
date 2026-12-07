@@ -449,7 +449,12 @@ def run_creative_modifier(
             else "materials/specifications pending user declaration"
         )
         ing_text = ", ".join(prod["ingredients"]) if prod["ingredients"] else spec_label
-        names = [_make_item(f"{prod['brand_name']} — {prod['name']} ({state} Market Edition)", original=prod["name"])]
+        names = [
+            _make_item(
+                f"{prod['brand_name']} — {prod['name']}" if is_art else f"{prod['brand_name']} — {prod['name']} ({state} Market Edition)",
+                original=prod["name"],
+            )
+        ]
         descs = [
             _make_item(
                 f"{prod['description'] or prod['name']} — positioned with {ing_text} for buyers in {display_location}.",
@@ -501,7 +506,16 @@ def run_creative_modifier(
 
     unsupported_flags = _detect_unsupported_claims(all_generated_texts)
     if unsupported_flags:
-        warnings.append(f"Detected {len(unsupported_flags)} unsupported claim(s) requiring removal or substantiation.")
+        warnings.append(f"Detected and filtered {len(unsupported_flags)} unsupported claim(s) requiring substantiation.")
+        for bucket in (descs, brand_msg, taglines, front_copy, back_copy, promo, social, reg_lang):
+            kept_bucket = []
+            for item in bucket:
+                if _detect_unsupported_claims([item.localized_content]):
+                    item.requires_human_review = True
+                    human_review.append(f"Removed/withheld unverified claim copy: '{item.localized_content[:80]}'")
+                else:
+                    kept_bucket.append(item)
+            bucket[:] = kept_bucket
 
     assessment_read = EvidenceAssessmentRead(
         confidence=evidence.assessment.confidence,

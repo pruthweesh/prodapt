@@ -186,6 +186,7 @@ def _collect_citations(
                 freshness_status=sd.get("freshness_status"),
                 verification_state=sd.get("verification_state"),
                 retrieved_at=sd.get("retrieved_at"),
+                country=sd.get("country"),
                 limitations=[str(x) for x in _as_list(sd.get("limitations")) if x],
                 agent_sources=[agent_name],
             )
@@ -280,6 +281,8 @@ def _build_sections(
     job: PipelineJob,
     outputs: Dict[str, Dict[str, Any]],
     citations: List[PlaybookCitationItem],
+    *,
+    unified_context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[PlaybookSection], List[str], List[str], Dict[str, Any]]:
     avail = set(outputs.keys())
     pp = outputs.get("product_profiler", {})
@@ -292,6 +295,10 @@ def _build_sections(
     cv = outputs.get("compliance_validator", {})
     rs = outputs.get("risk_simulator", {})
     bg = outputs.get("business_growth_optimizer", {})
+
+    def _cits_for(*agents: str) -> List[str]:
+        aset = set(agents)
+        return [c.citation_key for c in citations if aset & set(c.agent_sources)][:6]
 
     human_review_reasons: List[str] = []
     limitations: List[str] = []
@@ -355,14 +362,27 @@ def _build_sections(
         missing_data_notes=s1_missing,
     )
 
-    # 2. Product Overview
+    # 2. Product Overview (prioritizing authoritative unified_context + ProductAsset manifests)
     pp_profile = _as_dict(pp.get("product_profile"))
     prod_meta = _as_dict(product.product_metadata)
-    comm_fin = _as_dict(_as_dict(bg.get("layered_product_intelligence")).get("commercial_financials"))
+    uc_dict = _as_dict(unified_context)
+    uc_comm = _as_dict(uc_dict.get("commercial_financials"))
+    comm_fin = _as_dict(_as_dict(bg.get("layered_product_intelligence")).get("commercial_financials")) or uc_comm
     confirmed_fields = _as_dict(_as_dict(product.confirmed_profile).get("fields"))
+    uc_field_sources = _as_dict(uc_dict.get("field_sources"))
+
+    def _unwrap_money(val: Any) -> Any:
+        if isinstance(val, dict):
+            return val.get("original_amount") if val.get("original_amount") is not None else val.get("amount")
+        return val
+
+    def _field_prov(key: str) -> Optional[str]:
+        fs = _as_dict(uc_field_sources.get(key))
+        return fs.get("authoritative_provenance") or fs.get("provenance_tier")
 
     eff_currency = (
-        comm_fin.get("currency")
+        uc_comm.get("currency")
+        or comm_fin.get("currency")
         or pp_profile.get("currency")
         or _as_dict(confirmed_fields.get("currency")).get("value")
         or prod_meta.get("extracted_currency")
@@ -373,44 +393,57 @@ def _build_sections(
         product.base_price
         if product.base_price is not None
         else (
-            comm_fin.get("selling_price")
-            if comm_fin.get("selling_price") is not None
+            _unwrap_money(uc_comm.get("retail_price") or uc_comm.get("selling_price_amount"))
+            if _unwrap_money(uc_comm.get("retail_price") or uc_comm.get("selling_price_amount")) is not None
             else (
-                pp_profile.get("selling_price")
-                if pp_profile.get("selling_price") is not None
-                else _as_dict(confirmed_fields.get("base_price")).get("value")
+                _unwrap_money(comm_fin.get("selling_price") or comm_fin.get("retail_price"))
+                if _unwrap_money(comm_fin.get("selling_price") or comm_fin.get("retail_price")) is not None
+                else (
+                    pp_profile.get("selling_price")
+                    if pp_profile.get("selling_price") is not None
+                    else _as_dict(confirmed_fields.get("base_price")).get("value")
+                )
             )
         )
     )
     eff_wholesale = (
-        comm_fin.get("wholesale_price")
-        if comm_fin.get("wholesale_price") is not None
-        else (prod_meta.get("wholesale_price") or _as_dict(confirmed_fields.get("wholesale_price")).get("value"))
+        _unwrap_money(uc_comm.get("wholesale_price") or uc_comm.get("wholesale_price_amount"))
+        if _unwrap_money(uc_comm.get("wholesale_price") or uc_comm.get("wholesale_price_amount")) is not None
+        else (
+            _unwrap_money(comm_fin.get("wholesale_price"))
+            if _unwrap_money(comm_fin.get("wholesale_price")) is not None
+            else (prod_meta.get("wholesale_price") or _as_dict(confirmed_fields.get("wholesale_price")).get("value"))
+        )
     )
     eff_mfg_cost = (
-        comm_fin.get("manufacturing_cost")
-        if comm_fin.get("manufacturing_cost") is not None
+        _unwrap_money(uc_comm.get("manufacturing_cost") or uc_comm.get("manufacturing_cost_amount"))
+        if _unwrap_money(uc_comm.get("manufacturing_cost") or uc_comm.get("manufacturing_cost_amount")) is not None
         else (
-            prod_meta.get("production_cost")
-            or prod_meta.get("manufacturing_cost")
-            or _as_dict(confirmed_fields.get("production_cost")).get("value")
+            _unwrap_money(comm_fin.get("manufacturing_cost"))
+            if _unwrap_money(comm_fin.get("manufacturing_cost")) is not None
+            else (
+                prod_meta.get("production_cost")
+                or prod_meta.get("manufacturing_cost")
+                or _as_dict(confirmed_fields.get("production_cost")).get("value")
+            )
         )
     )
     s2_items: List[PlaybookItem] = [
-        PlaybookItem(label="Product Name", value=product.name, claim_type=PlaybookClaimType.FACT),
+        PlaybookItem(label="Product Name", value=product.name, provenance=_field_prov("name"), claim_type=PlaybookClaimType.FACT, citation_keys=_cits_for("product_profiler")),
         PlaybookItem(label="Product Type", value=product.product_type.value, claim_type=PlaybookClaimType.FACT),
-        PlaybookItem(label="Category", value=_str(product.category or pp_profile.get("category")), claim_type=PlaybookClaimType.FACT),
-        PlaybookItem(label="Description", value=_str(product.description or pp_profile.get("description")), claim_type=PlaybookClaimType.FACT),
+        PlaybookItem(label="Category", value=_str(product.category or pp_profile.get("category")), provenance=_field_prov("category"), claim_type=PlaybookClaimType.FACT),
+        PlaybookItem(label="Description", value=_str(product.description or pp_profile.get("description")), provenance=_field_prov("description"), claim_type=PlaybookClaimType.FACT),
         PlaybookItem(
             label="Base Selling Price",
             value=f"{eff_currency} {eff_base_price}" if eff_base_price is not None else "Unavailable",
+            provenance=_field_prov("base_price"),
             claim_type=PlaybookClaimType.FACT,
         ),
     ]
     if eff_wholesale is not None:
-        s2_items.append(PlaybookItem(label="Wholesale Price", value=f"{eff_currency} {eff_wholesale}", claim_type=PlaybookClaimType.FACT))
+        s2_items.append(PlaybookItem(label="Wholesale Price", value=f"{eff_currency} {eff_wholesale}", provenance=_field_prov("wholesale_price"), claim_type=PlaybookClaimType.FACT))
     if eff_mfg_cost is not None:
-        s2_items.append(PlaybookItem(label="Unit Manufacturing Cost", value=f"{eff_currency} {eff_mfg_cost}", claim_type=PlaybookClaimType.FACT))
+        s2_items.append(PlaybookItem(label="Unit Manufacturing Cost", value=f"{eff_currency} {eff_mfg_cost}", provenance=_field_prov("production_cost"), claim_type=PlaybookClaimType.FACT))
     for fk, lbl_name in (
         ("origin_location", "Origin Location"),
         ("origin_country", "Origin Country"),
@@ -419,9 +452,14 @@ def _build_sections(
         ("production_capacity", "Production Capacity"),
         ("minimum_order_quantity", "Minimum Order Quantity (MOQ)"),
     ):
-        fv = prod_meta.get(fk) or _as_dict(confirmed_fields.get(fk)).get("value") or _as_dict(pp_profile.get("additional_info")).get(fk)
+        fv = (
+            _as_dict(uc_field_sources.get(fk)).get("value")
+            or prod_meta.get(fk)
+            or _as_dict(confirmed_fields.get(fk)).get("value")
+            or _as_dict(pp_profile.get("additional_info")).get(fk)
+        )
         if fv:
-            s2_items.append(PlaybookItem(label=lbl_name, value=_str(fv), claim_type=PlaybookClaimType.FACT))
+            s2_items.append(PlaybookItem(label=lbl_name, value=_str(fv), provenance=_field_prov(fk), claim_type=PlaybookClaimType.FACT))
 
     # Consolidate normalized custom attributes without duplicating user_attribute/snake_case keys
     import re
@@ -452,24 +490,30 @@ def _build_sections(
             )
         )
 
-    ext_manifest = _as_list(prod_meta.get("extraction_manifest"))
+    ext_manifest = _as_list(uc_dict.get("extraction_manifest")) or _as_list(prod_meta.get("extraction_manifest"))
     if ext_manifest:
         doc_summary_bits = [
-            f"{m.get('filename', 'asset')}: {m.get('status', 'UNKNOWN')} ({m.get('words_extracted', 0)} words)"
-            for m in ext_manifest[:4]
+            (
+                f"{m.get('original_filename') or m.get('filename', 'asset')} ({m.get('file_type', 'doc')}): "
+                f"{m.get('processing_status') or m.get('status', 'UNKNOWN')} "
+                f"[units={m.get('total_pages_or_sheets', '?')}, tables={m.get('extracted_table_count', 0)}, ocr={m.get('ocr_status', 'N/A')}]"
+            )
+            for m in ext_manifest[:6]
             if isinstance(m, dict)
         ]
         if doc_summary_bits:
-            s2_items.append(PlaybookItem(label="Uploaded Document Extraction Manifest", value=" | ".join(doc_summary_bits), claim_type=PlaybookClaimType.FACT))
-    img_intel = _as_list(prod_meta.get("image_intelligence"))
-    if img_intel:
+            s2_items.append(PlaybookItem(label="Uploaded Document Extraction Manifest", value=" | ".join(doc_summary_bits), provenance="DOCUMENT_VERIFIED", claim_type=PlaybookClaimType.FACT))
+    uc_img_intel = _as_dict(uc_dict.get("image_intelligence"))
+    img_intel_list = _as_list(uc_img_intel.get("image_manifest")) or _as_list(prod_meta.get("image_intelligence"))
+    if img_intel_list or uc_img_intel.get("uploaded_images_count"):
         img_bits = [
-            f"{m.get('filename', 'image')}: {m.get('width')}x{m.get('height')}px, multi-view={bool(m.get('is_probable_multiview_composite'))}, vision={m.get('vision_status')}"
-            for m in img_intel[:4]
+            f"{m.get('original_filename') or m.get('filename', 'image')}: {m.get('dimensions') or str(m.get('width')) + 'x' + str(m.get('height'))}, "
+            f"views={m.get('views_succeeded', 0)}/{m.get('detected_views', 1)}, status={m.get('vision_analysis_status') or m.get('vision_status')}, model={m.get('model', 'N/A')}"
+            for m in img_intel_list[:6]
             if isinstance(m, dict)
         ]
         if img_bits:
-            s2_items.append(PlaybookItem(label="Image Intelligence & Vision Status", value=" | ".join(img_bits), claim_type=PlaybookClaimType.FACT))
+            s2_items.append(PlaybookItem(label="Image Intelligence & Vision Status", value=" | ".join(img_bits), provenance="IMAGE_OBSERVED", claim_type=PlaybookClaimType.FACT))
 
     seen_attr_sigs: set[str] = {
         f"{nk}:{_norm_attr(str(val))}" for nk, (val, _) in normalized_custom.items()
@@ -791,6 +835,28 @@ def _build_sections(
     if pp.get("packaging_characteristics"):
         lbl, val, prov = _extract_provenance_value(pp.get("packaging_characteristics"))
         s8_items.append(PlaybookItem(label=lbl, value=val, provenance=prov, claim_type=PlaybookClaimType.FACT))
+    if uc_img_intel.get("uploaded_images_count"):
+        direct_obs = _as_list(uc_img_intel.get("direct_visual_observations") or uc_img_intel.get("visually_observed_attributes"))
+        if direct_obs:
+            s8_items.append(
+                PlaybookItem(
+                    label="Direct Visual Observations (Uploaded Product Imagery)",
+                    value="; ".join(str(x) for x in direct_obs[:6]),
+                    provenance="IMAGE_OBSERVED",
+                    claim_type=PlaybookClaimType.FACT,
+                )
+            )
+        img_discs = _as_list(uc_img_intel.get("document_discrepancies"))
+        if img_discs:
+            s8_items.append(
+                PlaybookItem(
+                    label="Document-vs-Image Discrepancies Requiring Clarification",
+                    value="; ".join(str(_as_dict(d).get("clarification") or d) for d in img_discs[:4]),
+                    provenance="CONFLICTING",
+                    claim_type=PlaybookClaimType.ASSUMPTION,
+                    human_review_required=True,
+                )
+            )
     if va:
         s8_items.append(
             PlaybookItem(
@@ -1040,15 +1106,15 @@ def _build_sections(
                 ],
             )
         )
-    s10_review = bool(pricing_recs or scenarios)
+    s10_review = bool(pricing_recs or scenarios or (landed and not landed.get("export_net_margin_verified")))
     s10 = PlaybookSection(
         section_number=10,
         section_key="pricing_financial_analysis",
         title="Pricing and Financial Analysis",
-        status=_determine_section_status(["business_growth_optimizer"], avail, has_content=bool(bg), human_review=False if not s10_missing and prof.get("available") else False),
+        status=_determine_section_status(["business_growth_optimizer"], avail, has_content=bool(bg), human_review=s10_review),
         summary="Channel pricing benchmarks, unit economics, and explicitly labeled illustrative financial scenarios.",
         source_agents=["business_growth_optimizer"] if "business_growth_optimizer" in avail else [],
-        items=s10_items,
+        items=[PlaybookItem(**{**i.model_dump(), "citation_keys": i.citation_keys or _cits_for("business_growth_optimizer")}) for i in s10_items],
         tables=s10_tables,
         warnings=[_str(w) for w in _as_list(bg.get("warnings"))],
         missing_data_notes=s10_missing if bg else ["Business Growth Optimizer financial analysis unavailable."],
@@ -1303,11 +1369,14 @@ def _build_sections(
         s16_tables.append(
             PlaybookTable(
                 title="Aggregated Knowledge Base & Source Citations",
-                columns=["Key", "Title", "Authority", "Quality", "Freshness", "Publisher", "Agents"],
+                columns=["Key", "Title", "URL", "Published", "Retrieved", "Authority", "Quality", "Freshness", "Publisher", "Agents"],
                 rows=[
                     [
                         c.citation_key,
                         _str(c.source_title, "Untitled source"),
+                        _str(c.source_url, "Internal KB / No URL"),
+                        _str(c.publication_date, "Undated"),
+                        _str(c.retrieved_at, "N/A")[:10],
                         _str(c.authority_category or c.source_type, "KB"),
                         _str(c.quality_label, "KB"),
                         _str(c.freshness_status, "Verified"),
@@ -1353,6 +1422,20 @@ def _build_sections(
 
     # 17. Assumptions, Limitations and Human Review Requirements
     s17_items: List[PlaybookItem] = []
+    for uc_cont in _as_list(uc_dict.get("contradictions"))[:6]:
+        cd = _as_dict(uc_cont)
+        c_msg = f"Unresolved context contradiction on '{_str(cd.get('label') or cd.get('field'))}'"
+        s17_items.append(
+            PlaybookItem(
+                label=f"Context Contradiction ({_str(cd.get('label') or cd.get('field'))})",
+                value=_str(cd.get("clarification") or c_msg),
+                provenance="CONFLICTING",
+                claim_type=PlaybookClaimType.ASSUMPTION,
+                human_review_required=True,
+            )
+        )
+        if c_msg not in human_review_reasons:
+            human_review_reasons.append(c_msg)
     for agent_name in _get_agent_order():
         payload = outputs.get(agent_name, {})
         for asm in _as_list(payload.get("assumptions"))[:4]:
@@ -1509,10 +1592,13 @@ def generate_playbook_for_job(
     available_agents = [a for a in agent_order if a in outputs]
     missing_agents = [a for a in agent_order if a not in outputs]
 
+    from .product_context_service import build_unified_product_context
+
+    unified_context = build_unified_product_context(db, product=product, job=job, include_external_research=False)
     citations = _collect_citations(outputs)
     agent_prov_map, source_quality_summary = _collect_agent_provenance_summary(outputs, citations)
     sections, missing_sections, human_review_reasons, exec_metrics = _build_sections(
-        product, job, outputs, citations
+        product, job, outputs, citations, unified_context=unified_context
     )
 
     is_complete = (

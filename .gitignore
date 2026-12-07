@@ -17,5 +17,6 @@ chroma_db/
 uploads/
 *.log
 
-# LLM response cache (LLM_CACHE=1)
+# LLM & local vision caches (LLM_CACHE=1 / LOCAL_VISION_CACHE_ENABLED=1)
 .llm_cache/
+backend/storage/vision_cache/

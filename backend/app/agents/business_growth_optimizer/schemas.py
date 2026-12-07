@@ -199,6 +199,7 @@ class ProfitabilityMetrics(BaseModel):
     total_unit_cogs: Optional[Decimal] = None
     gross_profit: Optional[Decimal] = None
     gross_margin_pct: Optional[Decimal] = None
+    gross_margin_verified: bool = True
     contribution_margin: Optional[Decimal] = None
     missing_inputs: List[str] = Field(default_factory=list)
     formula_notes: List[str] = Field(default_factory=list)
@@ -271,6 +272,12 @@ class LandedCostModel(BaseModel):
     wholesale_to_retail_spread: Optional[Decimal] = None
     export_net_margin_verified: bool = False
     unverified_cost_count: int = 0
+    verified_supplied_subtotal: Optional[Decimal] = None
+    estimated_total_landed_cost: Optional[Decimal] = None
+    fx_rate_applied: Optional[Decimal] = None
+    fx_rate_date: Optional[str] = None
+    fx_rate_source: Optional[str] = None
+    missing_cost_inputs: List[str] = Field(default_factory=list)
     components: List[LandedCostComponent] = Field(default_factory=list)
     interpretation_note: str
 

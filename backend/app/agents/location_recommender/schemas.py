@@ -106,6 +106,8 @@ class LocationRecommendationItem(BaseModel):
     country: str = "India"
     suggested_cities: List[str] = Field(default_factory=list)
     city_country_validated: bool = True
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     rank: int = Field(..., ge=1)
     overall_suitability_score: Optional[float] = None
     evidence_coverage: float = Field(..., ge=0.0, le=1.0)
@@ -121,6 +123,7 @@ class LocationRecommendationItem(BaseModel):
     distribution_considerations: List[str] = Field(default_factory=list)
     risks: List[str] = Field(default_factory=list)
     missing_evidence: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
     assumptions: List[Assumption] = Field(default_factory=list)
     selection_type: str = Field(default="PREFERRED")  # MANDATORY | PREFERRED | AI_DISCOVERED
     is_mandatory: bool = False
@@ -133,6 +136,7 @@ class LocationRecommenderOutput(BaseModel):
     evaluation_scope: Dict[str, Any]
     expansion_strategy: str = Field(default="DISCOVER_BEST_MARKETS")
     mandatory_target_preserved: bool = False
+    origin_country_handling: Optional[str] = None
     candidate_locations: List[str] = Field(default_factory=list)
     recommendations: List[LocationRecommendationItem] = Field(default_factory=list)
     supplementary_suggestions: List[LocationRecommendationItem] = Field(default_factory=list)
@@ -140,6 +144,7 @@ class LocationRecommenderOutput(BaseModel):
     confidence: EvidenceConfidence
     citations: List[CitationRead] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
     external_research_notes: Optional[Dict[str, Any]] = None
     execution_provenance: Optional[AgentExecutionProvenance] = None
     execution: AgentExecutionMeta

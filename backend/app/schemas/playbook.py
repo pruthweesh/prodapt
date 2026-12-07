@@ -41,6 +41,7 @@ class PlaybookCitationItem(BaseModel):
     freshness_status: Optional[str] = None
     verification_state: Optional[str] = None
     retrieved_at: Optional[str] = None
+    country: Optional[str] = None
     limitations: List[str] = Field(default_factory=list)
     agent_sources: List[str] = Field(default_factory=list)
 

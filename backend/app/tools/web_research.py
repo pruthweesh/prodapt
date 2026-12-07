@@ -60,7 +60,11 @@ _TAG_BREAKOUT_RE = re.compile(
 _YEAR_ONLY_RE = re.compile(r"^\s*(\d{4})\s*$")
 _YEAR_MONTH_RE = re.compile(r"^\s*(\d{4})[-/](\d{1,2})\s*$")
 _ISO_DATE_PREFIX_RE = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})")
-_PRICE_NUM_RE = re.compile(r"(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
+_PRICE_NUM_RE = re.compile(
+    r"(?:INR|Rs\.?|₹|USD|US\$|\$|EUR|€|GBP|£|JPY|¥|CNY|RMB|AUD|A\$|BRL|R\$|ZAR|IDR|Rp)\s*([0-9][0-9,]*(?:\.[0-9]+)?)",
+    re.IGNORECASE,
+)
+_TARIFF_PCT_RE = re.compile(r"\b(?:tariff|duty|vat|gst|tax)[^.\n]{0,30}?(\d{1,2}(?:\.\d+)?)\s*%", re.IGNORECASE)
 
 _TRACKING_QUERY_PARAMS = frozenset(
     {
@@ -116,8 +120,29 @@ _OFFICIAL_REGULATORY_DOMAINS = (
     "incometax.gov.in",
     "consumeraffairs.nic.in",
     "ftc.gov",
+    "cbp.gov",
+    "ustr.gov",
     "efsa.europa.eu",
     "echa.europa.eu",
+    "customs.go.jp",
+    "mhlw.go.jp",
+    "caa.go.jp",
+    "meti.go.jp",
+    "pom.go.id",
+    "halal.go.id",
+    "beacukai.go.id",
+    "douane.gouv.fr",
+    "economie.gouv.fr",
+    "service-public.fr",
+    "receita.fazenda.gov.br",
+    "anvisa.gov.br",
+    "sars.gov.za",
+    "abf.gov.au",
+    "accc.gov.au",
+    "tga.gov.au",
+    "wto.org",
+    "intracen.org",
+    "comtradeplus.un.org",
 )
 
 _OFFICIAL_GOVERNMENT_SUFFIXES = (
@@ -128,6 +153,15 @@ _OFFICIAL_GOVERNMENT_SUFFIXES = (
     ".europa.eu",
     ".gob.es",
     ".gouv.fr",
+    ".go.jp",
+    ".go.id",
+    ".gov.au",
+    ".gov.br",
+    ".gov.za",
+    ".govt.nz",
+    ".gov.sg",
+    ".gc.ca",
+    ".gov.cn",
 )
 
 _ACADEMIC_SUFFIXES = (".edu", ".ac.in", ".edu.in", ".ac.uk", ".edu.au")
@@ -359,6 +393,7 @@ class ExternalResearchResult:
     freshness_status: str = "UNKNOWN_DATE"  # CURRENT | OLD_AUTHORITATIVE | POTENTIALLY_OUTDATED | UNKNOWN_DATE
     freshness_note: str = ""
     retrieval_age_days: Optional[int] = None
+    country: Optional[str] = None
     limitations: List[str] = field(default_factory=list)
 
 
@@ -386,18 +421,22 @@ class ExternalResearchBundle:
 
 
 _cache_lock = threading.Lock()
+_tavily_semaphore = threading.BoundedSemaphore(3)
 _web_cache: "OrderedDict[Tuple[str, str, int], Tuple[float, ExternalResearchBundle]]" = OrderedDict()
 _WEB_CACHE_MAX = 256
 _WEB_CACHE_TTL_SECONDS = 3600.0
 _last_external_call_ts: float = 0.0
+_tavily_cooldown_until: float = 0.0
+_TAVILY_COOLDOWN_SECONDS = 120.0
 
 
 def reset_web_research_cache() -> None:
-    """Clear in-memory web research cache (primarily for automated tests)."""
-    global _last_external_call_ts
+    """Clear in-memory web research cache and rate-limit cooldown (primarily for automated tests)."""
+    global _last_external_call_ts, _tavily_cooldown_until
     with _cache_lock:
         _web_cache.clear()
         _last_external_call_ts = 0.0
+        _tavily_cooldown_until = 0.0
 
 
 def _utcnow_iso() -> str:
@@ -753,6 +792,8 @@ def assess_external_source_quality(
         score += 0.20
     elif freshness_status == "OLD_AUTHORITATIVE":
         score += 0.10
+    elif freshness_status == "UNKNOWN_DATE":
+        score -= 0.08
     elif freshness_status == "POTENTIALLY_OUTDATED":
         score -= 0.12
 
@@ -779,7 +820,10 @@ def assess_external_source_quality(
             # Rule 3 & Rule 4: missing date or older official record is capped at MEDIUM pending verification
             quality_label = "MEDIUM"
     elif authority in {"INDUSTRY_RESEARCH", "REPUTABLE_NEWS", "PROFESSIONAL_ASSOCIATION", "OFFICIAL_COMPANY"}:
-        quality_label = "MEDIUM"
+        if freshness_status == "UNKNOWN_DATE" and verification_state != "PAGE_CONTENT_RETRIEVED":
+            quality_label = "LOW"
+        else:
+            quality_label = "MEDIUM"
     else:
         quality_label = "LOW"
 
@@ -883,6 +927,7 @@ def _detect_external_contradictions(results: List[ExternalResearchResult]) -> Tu
             )
 
     prices: List[float] = []
+    pcts: List[float] = []
     for _, t in texts:
         for m in _PRICE_NUM_RE.findall(t):
             try:
@@ -891,10 +936,20 @@ def _detect_external_contradictions(results: List[ExternalResearchResult]) -> Tu
                     prices.append(val)
             except ValueError:
                 continue
+        for pm in _TARIFF_PCT_RE.findall(t):
+            try:
+                pcts.append(float(pm))
+            except ValueError:
+                continue
     if len(prices) >= 2 and min(prices) > 0 and (max(prices) / min(prices)) >= 2.0:
         return (
             True,
-            f"External price figures diverge widely (INR {min(prices):.0f} to {max(prices):.0f}); check SKU/pack-size comparability.",
+            f"External price figures diverge widely ({min(prices):.0f} to {max(prices):.0f}); check currency and SKU/pack-size comparability.",
+        )
+    if len(pcts) >= 2 and (max(pcts) - min(pcts)) >= 10.0:
+        return (
+            True,
+            f"External tariff/tax percentage figures diverge ({min(pcts):.1f}% to {max(pcts):.1f}%); verify current HS code schedule.",
         )
     return False, None
 
@@ -906,8 +961,9 @@ def _extract_raw_search_entries(
     agent_role: str,
     product_name: Optional[str] = None,
     category: Optional[str] = None,
+    country: Optional[str] = None,
 ) -> ExternalResearchBundle:
-    global _last_external_call_ts
+    global _last_external_call_ts, _tavily_cooldown_until
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     cleaned = " ".join((query or "").split())[:300]
@@ -973,6 +1029,17 @@ def _extract_raw_search_entries(
             time.sleep(0.25 - elapsed)
         _last_external_call_ts = time.monotonic()
 
+    if now_mono < _tavily_cooldown_until:
+        cooldown_msg = "External web research quota cooldown active after recent rate-limit; continuing with local evidence."
+        return ExternalResearchBundle(
+            status="RATE_LIMITED",
+            query=cleaned,
+            agent_role=agent_role,
+            retrieved_at=now_iso,
+            warnings=[cooldown_msg],
+            evidence_limitations=[cooldown_msg],
+        )
+
     api_key = _resolve_tavily_key()
     try:
         from tavily import TavilyClient  # type: ignore
@@ -993,7 +1060,17 @@ def _extract_raw_search_entries(
         except (TypeError, ValueError):
             pass
 
-        resp = client.search(**search_kwargs)
+        with _tavily_semaphore:
+            try:
+                resp = client.search(**search_kwargs)
+            except Exception as first_exc:
+                err_low = str(first_exc).lower()
+                is_transient = isinstance(first_exc, TimeoutError) or "timeout" in err_low or "timed out" in err_low or "502" in err_low or "503" in err_low
+                if is_transient:
+                    time.sleep(0.35)
+                    resp = client.search(**search_kwargs)
+                else:
+                    raise
         items: List[ExternalResearchResult] = []
         seen_urls: set[str] = set()
         missing_url_count = 0
@@ -1071,6 +1148,7 @@ def _extract_raw_search_entries(
                     freshness_status=assessment["freshness_status"],
                     freshness_note=assessment["freshness_note"],
                     retrieval_age_days=assessment["retrieval_age_days"],
+                    country=country,
                     limitations=list(assessment["limitations"]),
                 )
             )
@@ -1161,6 +1239,7 @@ def _extract_raw_search_entries(
         is_timeout = isinstance(exc, TimeoutError) or "timeout" in err_msg or "timed out" in err_msg
         if is_rl:
             status = "RATE_LIMITED"
+            _tavily_cooldown_until = time.monotonic() + _TAVILY_COOLDOWN_SECONDS
             warn = "External web research rate-limited or quota exhausted."
         elif is_timeout:
             status = "TIMEOUT"
@@ -1221,12 +1300,14 @@ def build_agent_research_query(
 
     domain_facet = domain.research_facets[0] if domain.research_facets else ""
     secondary_facet = domain.research_facets[1] if len(domain.research_facets) > 1 else domain_facet
+    third_facet = domain.research_facets[2] if len(domain.research_facets) > 2 else domain_facet
     # Scrub any hardcoded 'India' inside static facets if targeting non-India country
     if resolved_country.lower() != "india":
         import re as _re
 
         domain_facet = " ".join(_re.sub(r"\b(?:India|Indian|kirana|FSSAI|IndiaMART|GST)\b", "", domain_facet, flags=_re.I).split())
         secondary_facet = " ".join(_re.sub(r"\b(?:India|Indian|kirana|FSSAI|IndiaMART|GST)\b", "", secondary_facet, flags=_re.I).split())
+        third_facet = " ".join(_re.sub(r"\b(?:India|Indian|kirana|FSSAI|IndiaMART|GST)\b", "", third_facet, flags=_re.I).split())
 
     extras = " ".join(str(x).strip() for x in (key_terms or []) if x and str(x).strip())[:90]
 
@@ -1240,7 +1321,7 @@ def build_agent_research_query(
         "geo_intelligence": f"{geo} maritime ports freight logistics distribution corridors retail hubs {cat or subject}",
         "compliance_validator": f"{cat or subject} {reg_ctx.search_terms} official regulations customs compliance {geo}",
         "risk_simulator": f"{subject} import tariffs breakage supply chain regulatory risks {secondary_facet} {geo}",
-        "business_growth_optimizer": f"{subject} landed cost wholesale retail pricing channels distribution margins {domain.research_facets[2] if len(domain.research_facets) > 2 else domain_facet} {geo}",
+        "business_growth_optimizer": f"{subject} landed cost wholesale retail pricing channels distribution margins {third_facet} {geo}",
     }
     base = role_templates.get(agent_role, f"{subject} market analysis {domain_facet} {geo}")
     combined = f"{base} {extras}".strip()
@@ -1272,4 +1353,5 @@ def research_for_agent_role(
         agent_role=agent_role,
         product_name=product_name,
         category=category,
+        country=country,
     )

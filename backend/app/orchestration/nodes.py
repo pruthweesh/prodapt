@@ -165,8 +165,14 @@ def _finalize_node_run(
     runner: Any,
     payload: Any,
 ) -> Dict[str, Any]:
+    from ..agents.base import reset_active_unified_context, set_active_unified_context
+
     t0 = time.perf_counter()
-    output = runner(db=db, payload=payload)
+    tok = set_active_unified_context(state.get("unified_context"))
+    try:
+        output = runner(db=db, payload=payload)
+    finally:
+        reset_active_unified_context(tok)
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     if elapsed_ms > settings.PIPELINE_AGENT_TIMEOUT_SECONDS * 1000:
         logger.warning("[job=%s] %s exceeded target timeout (%dms)", state["job_id"], agent_name, elapsed_ms)
@@ -662,7 +668,23 @@ def node_compliance_validator(state: PipelineState, db: Session) -> Dict[str, An
 
         from ..services.geography_service import infer_target_country
 
-        resolved_country = infer_target_country(resolved_state, state=resolved_state)
+        selected_locs = state.get("selected_locations") or []
+        explicit_country = (
+            selected_locs[0].get("country")
+            if selected_locs and isinstance(selected_locs[0], dict)
+            else None
+        )
+        if not explicit_country:
+            lr_data = outputs.get("location_recommender") or {}
+            recs = lr_data.get("recommendations") if isinstance(lr_data, dict) else None
+            if recs and isinstance(recs[0], dict):
+                explicit_country = recs[0].get("country")
+        resolved_country = infer_target_country(
+            resolved_state,
+            state=resolved_state,
+            explicit_country=explicit_country,
+            default=explicit_country or "Global",
+        )
         agent_input = ComplianceValidatorInput(
             product_id=UUID(state["product_id"]) if state.get("product_id") else None,
             product_profile=profiler_output,
@@ -774,13 +796,24 @@ def node_business_growth_optimizer(state: PipelineState, db: Session) -> Dict[st
             except Exception:
                 return None
 
+        uc_comm = ((state.get("unified_context") or {}).get("commercial_financials") or {}) if isinstance(state.get("unified_context"), dict) else {}
+
         sell_price = _dec_or_none(prod_input.get("current_selling_price"))
+        if sell_price is None:
+            sell_price = _dec_or_none(uc_comm.get("selling_price_amount") or uc_comm.get("retail_price_amount"))
         if sell_price is not None and sell_price <= 0:
             sell_price = None
         mfg_cost = _dec_or_none(add_info.get("production_cost"))
-        eff_currency = str(prod_input.get("currency") or "INR").strip().upper()[:10]
+        if mfg_cost is None:
+            mfg_cost = _dec_or_none(uc_comm.get("manufacturing_cost_amount"))
+        eff_currency = str(
+            prod_input.get("currency")
+            or uc_comm.get("currency")
+            or ((state.get("unified_context") or {}).get("field_sources") or {}).get("currency", {}).get("value")
+            or "INR"
+        ).strip().upper()[:10]
         if len(eff_currency) < 3 or not eff_currency.isalpha():
-            eff_currency = "INR"
+            eff_currency = str(uc_comm.get("currency") or "INR")
 
         agent_input = BusinessGrowthOptimizerInput(
             product_id=UUID(state["product_id"]) if state.get("product_id") else None,

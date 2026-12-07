@@ -1434,6 +1434,8 @@ def validate_and_synthesize_recommendations(
     compliance_issues: Optional[Sequence[str]] = None,
     cultural_barriers: Optional[Sequence[str]] = None,
     risk_blockers: Optional[Sequence[str]] = None,
+    product_contradictions: Optional[Sequence[Dict[str, Any]]] = None,
+    has_market_conflict: bool = False,
     confidence_value: str = "INSUFFICIENT",
 ) -> Dict[str, Any]:
     """Validate recommendations against 10 checks, resolve conflicts, and classify dispositions.
@@ -1456,6 +1458,7 @@ def validate_and_synthesize_recommendations(
     compliance_list = [str(x).strip() for x in (compliance_issues or []) if x and str(x).strip()]
     barrier_list = [str(x).strip() for x in (cultural_barriers or []) if x and str(x).strip()]
     blocker_list = [str(x).strip() for x in (risk_blockers or []) if x and str(x).strip()]
+    contradiction_list = [c for c in (product_contradictions or []) if isinstance(c, dict)]
 
     # Detect cross-agent tensions transparently
     if compliance_list and any("creative" in c.lower() or "claim" in c.lower() for c in compliance_list):
@@ -1466,6 +1469,15 @@ def validate_and_synthesize_recommendations(
         cross_agent_conflicts.append(
             f"Regional opportunity vs. Execution friction: cultural/seasonal demand in {display_location} requires resolving operational/risk blockers first."
         )
+    if contradiction_list:
+        labels = ", ".join(str(c.get("label") or c.get("field") or "attribute") for c in contradiction_list[:4])
+        cross_agent_conflicts.append(
+            f"Authoritative Product Context contradictions ({labels}) remain unresolved between uploaded assets/manual inputs; verify ground truth before locking pricing or compliance labels."
+        )
+    if has_market_conflict and (compliance_list or blocker_list):
+        cross_agent_conflicts.append(
+            f"Commercial speed vs. Regulatory/Research divergence in {display_location}: conflicting external sources/tariff checks require cautious phased pilot entry."
+        )
 
     for raw in candidate_recommendations:
         if not isinstance(raw, dict):
@@ -1475,8 +1487,10 @@ def validate_and_synthesize_recommendations(
         why = str(raw.get("why_recommended") or raw.get("reason") or "").strip()
         combined_text = f"{title} {what} {why}"
 
-        # Criterion 1: Domain compatibility check (reject cross-domain nonsense)
-        if not is_text_domain_compatible(combined_text, domain):
+        # Criterion 1: Domain compatibility + unsupported medical/cert claim gate
+        from ..agents.creative_modifier.agent import _detect_unsupported_claims
+
+        if not is_text_domain_compatible(combined_text, domain) or _detect_unsupported_claims([combined_text]):
             filtered_cross_domain.append(title or what[:80])
             continue
 
@@ -1864,6 +1878,21 @@ def build_strategy_b_opportunity_portfolio(
     mat_str = ", ".join(str(x) for x in (materials_or_ingredients or [])[:4]) or "verified core materials"
     ev_conf = "MEDIUM" if has_kb_evidence else ("LOW" if external_source_count > 0 else "INSUFFICIENT")
 
+    # Compute dynamic economic headroom and logistics friction from actual product inputs & evidence
+    ex_factory_margin_ratio: Optional[float] = None
+    if selling_price is not None and manufacturing_cost is not None and selling_price > 0:
+        ex_factory_margin_ratio = max(0.0, min(0.95, (selling_price - manufacturing_cost) / selling_price))
+    margin_signal = (
+        round(0.38 + 0.50 * ex_factory_margin_ratio, 2)
+        if ex_factory_margin_ratio is not None
+        else 0.50
+    )
+    ev_boost = min(0.10, (0.06 if has_kb_evidence else 0.0) + min(0.04, external_source_count * 0.01))
+    barrier_pen = min(0.18, len([b for b in (cultural_barriers or []) if b]) * 0.05)
+    dim_heavy_cue = bool(dimensions_text and any(tok in str(dimensions_text).lower() for tok in ("1,200", "1200", "1000", "1500", "2000", "meter", "metre")))
+    eff_heavy = is_heavy or (dim_heavy_cue and dk in ("handcrafted_art_and_decor", "furniture", "industrial_products"))
+    freight_score = 0.25 if (eff_heavy and cross_border) else (0.58 if cross_border else 0.80)
+
     def _scores(base: Dict[str, float]) -> Tuple[Dict[str, float], float]:
         criteria_keys = (
             "product_capabilities", "craftsmanship_resources", "brand_identity",
@@ -1873,28 +1902,85 @@ def build_strategy_b_opportunity_portfolio(
             "regulatory_trade_rules", "channel_feasibility", "sustainability_durability",
             "execution_complexity", "commercial_upside",
         )
-        full = {k: round(float(base.get(k, 0.55)), 2) for k in criteria_keys}
+        default_fill = round(0.50 + ev_boost, 2)
+        full = {k: round(max(0.05, min(0.98, float(base.get(k, default_fill)))), 2) for k in criteria_keys}
         avg = round(sum(full.values()) / len(criteria_keys) * 100.0, 1)
         return full, avg
 
-    # Compute genuine domain/logistics/cultural signals per track without hardcoding product names
-    if dk == "handcrafted_art_and_decor" and is_heavy and cross_border:
-        s_orig = {"shipping_logistics_constraints": 0.25, "pricing_profitability": 0.42, "target_market_culture": 0.40, "customer_preferences": 0.45, "commercial_upside": 0.48, "brand_identity": 0.82, "origin_cultural_meaning": 0.90, "execution_complexity": 0.45}
-        s_mod = {"shipping_logistics_constraints": 0.55, "pricing_profitability": 0.62, "target_market_culture": 0.65, "customer_preferences": 0.68, "commercial_upside": 0.68, "brand_identity": 0.80, "origin_cultural_meaning": 0.85, "execution_complexity": 0.60, "product_capabilities": 0.78}
-        s_loc = {"shipping_logistics_constraints": 0.82, "pricing_profitability": 0.78, "target_market_culture": 0.88, "target_location_resources": 0.85, "local_talent_artisans": 0.86, "customer_preferences": 0.82, "buyer_segments": 0.80, "commercial_upside": 0.85, "channel_feasibility": 0.76, "brand_identity": 0.74, "origin_cultural_meaning": 0.75, "execution_complexity": 0.58}
-        s_comp = {"shipping_logistics_constraints": 0.74, "pricing_profitability": 0.72, "target_market_culture": 0.72, "customer_preferences": 0.74, "commercial_upside": 0.70, "execution_complexity": 0.75, "channel_feasibility": 0.76}
-    elif dk == "software_and_digital":
-        s_orig = {"shipping_logistics_constraints": 0.95, "pricing_profitability": 0.78, "target_market_culture": 0.65, "execution_complexity": 0.85, "commercial_upside": 0.75}
-        s_mod = {"shipping_logistics_constraints": 0.95, "pricing_profitability": 0.82, "target_market_culture": 0.85, "regulatory_trade_rules": 0.82, "channel_feasibility": 0.84, "commercial_upside": 0.86, "execution_complexity": 0.78}
-        s_loc = {"target_market_culture": 0.75, "commercial_upside": 0.70, "execution_complexity": 0.55}
-        s_comp = {"pricing_profitability": 0.72, "commercial_upside": 0.68, "execution_complexity": 0.70}
+    is_digital = dk in ("software_and_digital", "services")
+    is_food = dk == "food_and_beverages"
+
+    if is_digital:
+        s_orig = {"shipping_logistics_constraints": 0.95, "pricing_profitability": round(max(0.65, margin_signal + ev_boost), 2), "target_market_culture": round(max(0.45, 0.70 - barrier_pen), 2), "execution_complexity": 0.85, "commercial_upside": round(0.70 + ev_boost, 2)}
+        s_mod = {"shipping_logistics_constraints": 0.95, "pricing_profitability": round(max(0.70, margin_signal + ev_boost + 0.04), 2), "target_market_culture": 0.84, "regulatory_trade_rules": 0.82, "channel_feasibility": 0.84, "commercial_upside": round(0.80 + ev_boost, 2), "execution_complexity": 0.76}
+        s_loc = {"target_market_culture": 0.78, "commercial_upside": round(0.66 + ev_boost, 2), "execution_complexity": 0.56}
+        s_comp = {"pricing_profitability": round(max(0.60, margin_signal), 2), "commercial_upside": 0.68, "execution_complexity": 0.72}
+    elif dk == "handcrafted_art_and_decor" and eff_heavy and cross_border:
+        s_orig = {"shipping_logistics_constraints": freight_score, "pricing_profitability": round(max(0.35, margin_signal - 0.14), 2), "target_market_culture": round(max(0.35, 0.50 - barrier_pen), 2), "customer_preferences": 0.45, "commercial_upside": round(0.44 + ev_boost, 2), "brand_identity": 0.84, "origin_cultural_meaning": 0.90, "execution_complexity": 0.44}
+        s_mod = {"shipping_logistics_constraints": round(min(0.75, freight_score + 0.30), 2), "pricing_profitability": round(max(0.50, margin_signal + ev_boost), 2), "target_market_culture": round(max(0.55, 0.70 - barrier_pen * 0.5), 2), "customer_preferences": 0.68, "commercial_upside": round(0.64 + ev_boost, 2), "brand_identity": 0.82, "origin_cultural_meaning": 0.86, "execution_complexity": 0.60, "product_capabilities": 0.78}
+        s_loc = {"shipping_logistics_constraints": 0.84, "pricing_profitability": round(min(0.88, margin_signal + 0.12 + ev_boost), 2), "target_market_culture": 0.88, "target_location_resources": 0.84, "local_talent_artisans": 0.85, "customer_preferences": 0.82, "buyer_segments": 0.80, "commercial_upside": round(0.80 + ev_boost, 2), "channel_feasibility": 0.78, "brand_identity": 0.74, "origin_cultural_meaning": 0.75, "execution_complexity": 0.58}
+        s_comp = {"shipping_logistics_constraints": 0.76, "pricing_profitability": round(min(0.84, margin_signal + 0.08), 2), "target_market_culture": 0.72, "customer_preferences": 0.74, "commercial_upside": round(0.68 + ev_boost, 2), "execution_complexity": 0.75, "channel_feasibility": 0.76}
     else:
-        freight_pen = 0.35 if (is_heavy and cross_border) else 0.72
-        cult_fit = 0.52 if has_cultural_gap else 0.76
-        s_orig = {"shipping_logistics_constraints": freight_pen, "target_market_culture": cult_fit, "brand_identity": 0.78, "origin_cultural_meaning": 0.80, "commercial_upside": 0.60 if not is_heavy else 0.50}
-        s_mod = {"shipping_logistics_constraints": min(0.85, freight_pen + 0.18), "target_market_culture": 0.78, "regulatory_trade_rules": 0.76, "channel_feasibility": 0.78, "commercial_upside": 0.78, "execution_complexity": 0.68}
-        s_loc = {"target_market_culture": 0.82, "target_location_resources": 0.74, "local_talent_artisans": 0.72, "shipping_logistics_constraints": 0.80, "commercial_upside": 0.74 if is_heavy else 0.64, "execution_complexity": 0.54}
-        s_comp = {"shipping_logistics_constraints": 0.76, "pricing_profitability": 0.70, "commercial_upside": 0.68, "execution_complexity": 0.72}
+        cult_fit = max(0.42, round(0.76 - barrier_pen - (0.12 if has_cultural_gap else 0.0), 2))
+        s_orig = {"shipping_logistics_constraints": freight_score, "pricing_profitability": round(margin_signal, 2), "target_market_culture": cult_fit, "brand_identity": 0.78, "origin_cultural_meaning": 0.80, "commercial_upside": round((0.50 if eff_heavy else 0.60) + ev_boost, 2)}
+        s_mod = {"shipping_logistics_constraints": round(min(0.88, freight_score + 0.18), 2), "pricing_profitability": round(min(0.90, margin_signal + 0.05 + ev_boost), 2), "target_market_culture": 0.78, "regulatory_trade_rules": 0.76, "channel_feasibility": 0.78, "commercial_upside": round(0.74 + ev_boost, 2), "execution_complexity": 0.68}
+        s_loc = {"target_market_culture": 0.82, "target_location_resources": 0.74, "local_talent_artisans": 0.72, "shipping_logistics_constraints": 0.82, "commercial_upside": round((0.72 if eff_heavy else 0.62) + ev_boost, 2), "execution_complexity": 0.54}
+        s_comp = {"shipping_logistics_constraints": 0.76, "pricing_profitability": round(margin_signal, 2), "commercial_upside": round(0.64 + ev_boost, 2), "execution_complexity": 0.72}
+
+    if is_digital:
+        track3_title = f"Build Dedicated '{display_location}' Local-Workflow Module Line"
+        track3_summary = f"Launch a separate region-specific edition tailored to {display_location} fiscal, tax, and compliance workflows alongside (not replacing) core '{product_name}'."
+        track3_segments = [f"SME & enterprise IT buyers in {display_location}", f"Regulated sector adopters in {target_country}"]
+        track3_channels = ["Localized cloud SaaS storefronts", f"Regional IT & ERP reseller partners in {display_location}"]
+        track3_changes = [f"Develop local {target_country} tax/payment connectors and native-language templates.", "Partner with local system integrators for onboarding."]
+        track3_keep = [f"Preserve core '{product_name}' architecture, reliability, and product identity."]
+        track3_ops = [f"Local data privacy/tax readiness ({reg_ctx.primary_authority})", "Regional partner enablement"]
+        track3_risks = ["Additional engineering & localization maintenance overhead"]
+        track3_val = [f"Pilot localized workflow module with 3–5 beta accounts in {display_location}."]
+
+        track4_title = f"Offer Lightweight Implementation, Templates & Analytics Add-Ons in {display_location}"
+        track4_summary = f"Introduce modular onboarding templates, API connectors, and compliance reporting add-ons complementary to '{product_name}' in {display_location}."
+        track4_segments = [f"Existing '{product_name}' teams & SMB buyers in {display_location}"]
+        track4_channels = ["Self-serve marketplace add-ons", "Partner-led implementation packages"]
+        track4_changes = [f"Publish starter workflow packs calibrated to {target_country} regulations."]
+        track4_keep = ["Maintain core software pricing tier structure unchanged."]
+        track4_ops = ["Template documentation & localized onboarding guides"]
+    elif is_food:
+        track3_title = f"Develop Separate '{display_location}' Culinary-Inspired Edition"
+        track3_summary = f"Create a distinct companion line calibrated around {display_location} flavor profiles and local ingredients without altering original '{product_name}' heritage recipes."
+        track3_segments = [f"Mainstream grocery & specialty food buyers in {display_location}", "Gifting & modern-trade food shoppers"]
+        track3_channels = [reg_ctx.retail_channel_note, "Regional food specialty & modern trade partners"]
+        track3_changes = [f"Co-develop local-ingredient SKU variants vetted for {reg_ctx.primary_authority} compliance."]
+        track3_keep = ["Preserve flagship brand quality standards and authentic original recipe unchanged."]
+        track3_ops = [f"Local co-packer vetting & {reg_ctx.primary_authority} registration"]
+        track3_risks = ["Shelf-life stability & co-packer QA validation"]
+        track3_val = [f"Run sensory taste-panel trials with target consumers in {display_location}."]
+
+        track4_title = f"Launch Companion Pairing Packs & Compact Tasting Bundles in {display_location}"
+        track4_summary = f"Introduce lower-price-point sample packs and companion pantry pairings alongside flagship '{product_name}' to lower trial friction in {display_location}."
+        track4_segments = [f"First-time specialty food buyers in {display_location}"]
+        track4_channels = ["Online D2C & quick-commerce trial bundles", "In-store tasting displays"]
+        track4_changes = [f"Create compact multi-pack formats labeled per {reg_ctx.labeling_focus}."]
+        track4_keep = ["Keep authentic core recipe intact in trial formats."]
+        track4_ops = ["Localized nutrition/allergen sticker printing"]
+    else:
+        track3_title = f"Co-Create a Distinct '{display_location}' Local-Heritage Collection"
+        track3_summary = f"Launch a separate new line conceived specifically around {display_location} aesthetic preferences, local materials, and vetted regional workshops — alongside (not replacing or hybridizing) the original {origin_lbl} '{product_name}'."
+        track3_segments = [f"Mainstream residential & commercial buyers in {display_location}", f"Specifiers seeking regionally crafted statement goods in {target_country}"]
+        track3_channels = [reg_ctx.retail_channel_note, f"{display_location} galleries & trade showrooms"]
+        track3_changes = [f"Create a distinct collection identity rooted respectfully in {display_location} materials and craft traditions.", "Partner with vetted regional workshops under shared QC standards."]
+        track3_keep = ["Keep brand reputation for master finish, dimensions accuracy, and bespoke project execution intact."]
+        track3_ops = [f"Local partner vetting in {display_location}", "Raw material sourcing QA", "Shared design QC protocol"]
+        track3_risks = ["Partner quality-control consistency and longer onboarding timeline", "Upfront local design R&D before volume orders"]
+        track3_val = [f"Shortlist 2–3 regional partners near {display_location}, verify unit costs, and commission 2 pilot samples."]
+
+        track4_title = f"Build Complementary Display, Care & Compact Accessory Line in {display_location}"
+        track4_summary = f"Introduce lower-weight, higher-velocity complementary items around '{product_name}' — such as care kits, compact tabletop editions, stands, or curated accessories tailored to {display_location}."
+        track4_segments = [f"Existing category buyers and specialty retailers in {display_location}"]
+        track4_channels = [reg_ctx.retail_channel_note, "E-commerce marketplaces (lightweight SKUs)", "Trade upsell bundles"]
+        track4_changes = [f"Curate lightweight (<15 kg) accessory SKUs compatible with courier fulfillment across {target_country}."]
+        track4_keep = ["Maintain consistent finish matching the flagship product line."]
+        track4_ops = ["Standardized multi-size packaging", "Marketplace listing & imagery"]
 
     raw_tracks = [
         {
@@ -1946,42 +2032,35 @@ def build_strategy_b_opportunity_portfolio(
         },
         {
             "track_key": "LOCATION_INSPIRED_COLLECTION",
-            "title": f"Co-Create a Distinct '{display_location}' Local-Heritage Collection",
+            "title": track3_title,
             "scores": s_loc,
             "suitability": SUITABILITY_RECOMMENDED,
-            "potential": "HIGH" if (is_heavy or has_cultural_gap) else "MODERATE",
-            "summary": (
-                f"Launch a separate new line conceived specifically around {display_location} aesthetic preferences, local materials, and vetted regional craftspeople — alongside (not replacing or hybridizing) the original {origin_lbl} '{product_name}'. Eliminates cross-border heavy freight bottlenecks while unlocking mainstream regional buyers."
-            ),
-            "segments": ["Mainstream residential & commercial interior buyers in " + display_location, "Hospitality & civic developments preferring local heritage motifs", "Architects seeking locally crafted statement decor"],
-            "channels": ["Regional interior design studios", "Domestic hospitality/project tenders", f"{display_location} craft galleries & retail showrooms"],
-            "changes": [
-                f"Create a distinct brand/collection identity rooted respectfully in {display_location} stone, timber, or regional craft traditions.",
-                "Partner with vetted local artisan workshops for carving/finishing under shared quality QC standards.",
-            ],
-            "keep": [f"Keep brand reputation for master precision carving, finishing standards, and bespoke project execution intact."],
-            "alignment": f"Separates the authentic {origin_lbl} classic from a purpose-built regional collection — maximizing cultural resonance and avoiding sacred-iconography mixing.",
-            "ops": [f"Local artisan partner vetting in {display_location}", "Local raw material sourcing QA", "Shared design QC protocol"],
-            "risks": ["Partner quality-control consistency and longer artisan onboarding timeline", "Upfront local design R&D before volume orders"],
-            "validation": [f"Shortlist 2-3 regional artisan workshops near {display_location}, verify unit costs, and commission 2 pilot samples."],
+            "potential": "HIGH" if (eff_heavy or has_cultural_gap) else "MODERATE",
+            "summary": track3_summary,
+            "segments": track3_segments,
+            "channels": track3_channels,
+            "changes": track3_changes,
+            "keep": track3_keep,
+            "alignment": f"Separates the authentic {origin_lbl} classic from a purpose-built regional line — maximizing local relevance without altering core heritage.",
+            "ops": track3_ops,
+            "risks": track3_risks,
+            "validation": track3_val,
         },
         {
             "track_key": "COMPLEMENTARY_PRODUCTS",
-            "title": f"Build Complementary Display, Care & Architectural Accessory Line in {display_location}",
+            "title": track4_title,
             "scores": s_comp,
             "suitability": SUITABILITY_RECOMMENDED,
             "potential": "MODERATE",
-            "summary": (
-                f"Introduce lower-weight, higher-velocity complementary products around '{product_name}' — such as carved stone/timber pedestals, surface sealants & care kits, lighting-ready display plinths, bookends, or modular garden accents tailored to {display_location}."
-            ),
-            "segments": ["Existing stone/decor collectors", "Boutique home-decor retailers", "Garden & patio landscape designers"],
-            "channels": ["Specialty home-decor retail", "E-commerce marketplaces (lightweight SKUs)", "Design-studio upsell bundles"],
-            "changes": [f"Curate lightweight (<15 kg) accessory SKUs compatible with courier e-commerce fulfillment across {target_country}."],
-            "keep": ["Maintain consistent material finish matching the flagship sculptural line."],
-            "alignment": "Generates repeat customer traffic and dealer margins while reducing heavy-freight barrier for first-time buyers.",
-            "ops": ["Standardized multi-size packaging", "Marketplace listing & imagery"],
+            "summary": track4_summary,
+            "segments": track4_segments,
+            "channels": track4_channels,
+            "changes": track4_changes,
+            "keep": track4_keep,
+            "alignment": "Generates repeat buyer adoption and channel margins while lowering trial/freight barriers.",
+            "ops": track4_ops,
             "risks": ["Lower average order value requires higher unit velocity to reach target revenue"],
-            "validation": [f"Bundle care/display accessories with pilot orders and test online conversion rates in {display_location}."],
+            "validation": [f"Bundle complementary SKUs with pilot orders and test online conversion rates in {display_location}."],
         },
     ]
 

@@ -75,10 +75,32 @@ class AgentPersistenceError(AgentError):
 
 
 class FieldProvenance(str, Enum):
+    DOCUMENT_VERIFIED = "DOCUMENT_VERIFIED"
+    IMAGE_OBSERVED = "IMAGE_OBSERVED"
+    EXTERNALLY_VERIFIED = "EXTERNALLY_VERIFIED"
+    USER_PROVIDED = "USER_PROVIDED"
+    MODEL_INFERRED = "MODEL_INFERRED"
+    ESTIMATED = "ESTIMATED"
+    UNKNOWN = "UNKNOWN"
+    CONFLICTING = "CONFLICTING"
+    # Legacy aliases preserved for backward compatibility
     USER_SUPPLIED = "USER_SUPPLIED"
     KNOWLEDGE_BASE_SUPPORTED = "KNOWLEDGE_BASE_SUPPORTED"
     MODEL_INFERENCE = "MODEL_INFERENCE"
-    UNKNOWN = "UNKNOWN"
+
+
+_ACTIVE_UNIFIED_CONTEXT: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+    "prodapt_active_unified_context",
+    default=None,
+)
+
+
+def set_active_unified_context(unified_context: Optional[Dict[str, Any]]):
+    return _ACTIVE_UNIFIED_CONTEXT.set(unified_context)
+
+
+def reset_active_unified_context(token: Any) -> None:
+    _ACTIVE_UNIFIED_CONTEXT.reset(token)
 
 
 class AgentExecutionMode(str, Enum):
@@ -278,9 +300,13 @@ def get_unified_product_context_for_agent(
     target_locations: Optional[List[Dict[str, Any]]] = None,
     include_external_research: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Return pre-built unified context or construct one safely from DB models."""
+    """Return pre-built unified context (explicit or active pipeline ContextVar) before falling back to DB build."""
     if isinstance(unified_context, dict) and unified_context.get("product_id"):
         return unified_context
+    active_ctx = _ACTIVE_UNIFIED_CONTEXT.get()
+    if isinstance(active_ctx, dict) and active_ctx.get("product_id"):
+        if product_id is None or str(active_ctx.get("product_id")) == str(product_id):
+            return active_ctx
     if product_id is None:
         return None
     product = db.query(Product).filter(Product.id == product_id).first()
@@ -299,50 +325,91 @@ def get_unified_product_context_for_agent(
 
 
 def format_unified_context_for_agent(unified_context: Optional[Dict[str, Any]]) -> str:
-    """Render concise, source-aware product intelligence summary for any agent prompt."""
+    """Render complete, source-aware product intelligence summary for all 10 agents."""
     if not isinstance(unified_context, dict) or not unified_context:
         return ""
     lines: List[str] = [
-        f"UNIFIED PRODUCT CONTEXT (status={unified_context.get('profile_status', 'DRAFT')}):"
+        f"AUTHORITATIVE PRODUCT CONTEXT (status={unified_context.get('profile_status', 'DRAFT')}, version={unified_context.get('profile_version', '1')}):"
     ]
+    field_sources = unified_context.get("field_sources") or {}
+
+    def _with_prov(key: str, val: Any) -> str:
+        fs = field_sources.get(key) if isinstance(field_sources, dict) else None
+        prov = fs.get("authoritative_provenance") if isinstance(fs, dict) else None
+        return f"{key}={val} [{prov}]" if prov else f"{key}={val}"
+
     confirmed = unified_context.get("confirmed_facts") or {}
     if confirmed:
-        items = [f"{k}={v}" for k, v in list(confirmed.items())[:14]]
+        items = [_with_prov(k, v) for k, v in list(confirmed.items())[:18]]
         lines.append(f"- User-Confirmed Facts: {'; '.join(items)}")
     approved = unified_context.get("approved_extracted_facts") or {}
     if approved:
-        items = [f"{k}={v}" for k, v in list(approved.items())[:10]]
-        lines.append(f"- User-Approved Extracted Facts: {'; '.join(items)}")
+        items = [_with_prov(k, v) for k, v in list(approved.items())[:14]]
+        lines.append(f"- Document-Verified / Approved Facts: {'; '.join(items)}")
     unconfirmed = unified_context.get("unconfirmed_extracted_facts") or {}
     if unconfirmed:
-        items = [f"{k}={v}" for k, v in list(unconfirmed.items())[:10]]
-        lines.append(f"- Unconfirmed Extracted Facts (treat cautiously): {'; '.join(items)}")
+        items = [_with_prov(k, v) for k, v in list(unconfirmed.items())[:14]]
+        lines.append(f"- Extracted Facts (awaiting user review; treat with provenance): {'; '.join(items)}")
+    comm = unified_context.get("commercial_financials") or {}
+    if isinstance(comm, dict) and comm:
+        c_curr = comm.get("currency")
+        mfg = comm.get("manufacturing_cost_amount") or (comm.get("manufacturing_cost") or {}).get("original_amount") if isinstance(comm.get("manufacturing_cost"), dict) else comm.get("manufacturing_cost")
+        whs = comm.get("wholesale_price_amount") or (comm.get("wholesale_price") or {}).get("original_amount") if isinstance(comm.get("wholesale_price"), dict) else comm.get("wholesale_price")
+        ret = comm.get("retail_price_amount") or (comm.get("retail_price") or {}).get("original_amount") if isinstance(comm.get("retail_price"), dict) else comm.get("retail_price")
+        fin_parts = [f"currency={c_curr}"] if c_curr else []
+        if mfg is not None:
+            fin_parts.append(f"manufacturing_cost={mfg}")
+        if whs is not None:
+            fin_parts.append(f"wholesale_price={whs}")
+        if ret is not None:
+            fin_parts.append(f"retail_price={ret}")
+        if fin_parts:
+            lines.append(f"- Authoritative Commercial Financials: {', '.join(fin_parts)}")
     custom = unified_context.get("custom_attributes") or []
     if custom:
         c_parts = []
-        for attr in custom[:12]:
+        for attr in custom[:14]:
             if isinstance(attr, dict):
                 nm = attr.get("name") or attr.get("label") or attr.get("key")
                 val = attr.get("value")
-                tier = attr.get("provenance_tier") or attr.get("source") or "UNKNOWN"
+                tier = attr.get("authoritative_provenance") or attr.get("provenance_tier") or attr.get("source") or "UNKNOWN"
                 if nm and val is not None:
                     c_parts.append(f"{nm}={val} [{tier}]")
         if c_parts:
             lines.append(f"- Custom Domain Attributes: {'; '.join(c_parts)}")
     contradictions = unified_context.get("contradictions") or []
     if contradictions:
-        c_labels = [str(c.get("label") or c.get("field") or "unknown") for c in contradictions[:6] if isinstance(c, dict)]
+        c_labels = [str(c.get("label") or c.get("field") or "unknown") for c in contradictions[:8] if isinstance(c, dict)]
         lines.append(f"- Unresolved Contradictions (do NOT silently resolve): {', '.join(c_labels)}")
     missing = unified_context.get("missing_information") or []
     if missing:
-        lines.append(f"- Missing Information (do NOT invent): {', '.join(str(m) for m in missing[:10])}")
+        lines.append(f"- Missing Information (do NOT invent): {', '.join(str(m) for m in missing[:12])}")
+    img_intel = unified_context.get("image_intelligence") or {}
+    if isinstance(img_intel, dict) and img_intel.get("uploaded_images_count"):
+        obs = img_intel.get("direct_visual_observations") or img_intel.get("visually_observed_attributes") or []
+        discs = img_intel.get("document_discrepancies") or []
+        lines.append(
+            f"- Image Intelligence (provider={img_intel.get('processing_provider')}, model={img_intel.get('selected_vision_model')}, "
+            f"status={img_intel.get('processing_status')}, views={img_intel.get('views_succeeded')}/{img_intel.get('views_detected')}): "
+            f"Direct visual={'; '.join(str(x)[:100] for x in obs[:5]) or 'none'}; "
+            f"Doc-vs-Image discrepancies={len(discs)}"
+        )
     img_notes = unified_context.get("image_notes") or []
     if img_notes:
         lines.append(f"- Uploaded Imagery Notes: {' | '.join(str(n)[:180] for n in img_notes[:4])}")
+    manifests = unified_context.get("extraction_manifest") or []
+    if manifests:
+        m_parts = [
+            f"{m.get('original_filename')}({m.get('file_type')}: {m.get('processing_status')}, pages/sheets={m.get('total_pages_or_sheets')}, tables={m.get('extracted_table_count')})"
+            for m in manifests[:4]
+            if isinstance(m, dict)
+        ]
+        if m_parts:
+            lines.append(f"- Extraction Manifests: {'; '.join(m_parts)}")
     doc_excerpts = unified_context.get("document_excerpts") or []
     if doc_excerpts:
         ex_parts = [
-            f"{d.get('filename', 'doc')}: {str(d.get('excerpt') or '')[:200]}"
+            f"{d.get('filename', 'doc')}: {str(d.get('excerpt') or '')[:220]}"
             for d in doc_excerpts[:3]
             if isinstance(d, dict)
         ]
@@ -373,6 +440,7 @@ class ExternalResearchSourceRecord(BaseModel):
     freshness_status: str = "UNKNOWN_DATE"
     freshness_note: str = ""
     retrieval_age_days: Optional[int] = None
+    country: Optional[str] = None
     limitations: List[str] = Field(default_factory=list)
 
 
@@ -442,6 +510,7 @@ def collect_external_web_evidence(
             freshness_status=r.freshness_status,
             freshness_note=r.freshness_note,
             retrieval_age_days=r.retrieval_age_days,
+            country=getattr(r, "country", None) or resolved_country,
             limitations=list(r.limitations),
         )
         for r in bundle.results
@@ -500,12 +569,14 @@ def build_enriched_agent_prompt(
     warnings: Optional[List[str]] = None,
     max_external_results: int = 3,
     precollected_external: Optional[Tuple[str, Dict[str, Any]]] = None,
+    unified_context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, int, Dict[str, Any]]:
     """Enrich an agent prompt with unified product intelligence and role-scoped web research."""
     unified_ctx = get_unified_product_context_for_agent(
         db,
         product_id=product_id,
         job_id=job_id,
+        unified_context=unified_context,
     )
     enriched_context = user_context.rstrip()
     key_terms: List[str] = []
@@ -622,16 +693,37 @@ def merge_external_research_notes(
     merged["medium_quality_count"] = sum(1 for s in sources if s.get("quality_label") == "MEDIUM")
     merged["low_quality_count"] = sum(1 for s in sources if s.get("quality_label") == "LOW")
     merged["unverified_count"] = sum(1 for s in sources if s.get("quality_label") == "UNVERIFIED")
-    merged["contradiction_detected"] = bool(merged.get("contradiction_detected") or incoming.get("contradiction_detected"))
+    combined_conflict = bool(merged.get("contradiction_detected") or incoming.get("contradiction_detected"))
     warns = list(merged.get("warnings") or [])
     for w in incoming.get("warnings") or []:
         if w and w not in warns:
             warns.append(w)
-    merged["warnings"] = warns
     lims = list(merged.get("evidence_limitations") or [])
     for lim in incoming.get("evidence_limitations") or []:
         if lim and lim not in lims:
             lims.append(lim)
+    if not combined_conflict and len(sources) >= 2:
+        from ..tools.web_research import ExternalResearchResult, _detect_external_contradictions
+
+        pseudo_results = [
+            ExternalResearchResult(
+                title=str(s.get("title") or ""),
+                url=str(s.get("url") or ""),
+                snippet=str(s.get("snippet") or s.get("relevant_claim") or ""),
+                publisher=str(s.get("publisher") or ""),
+            )
+            for s in sources
+            if isinstance(s, dict)
+        ]
+        found_c, c_msg = _detect_external_contradictions(pseudo_results)
+        if found_c:
+            combined_conflict = True
+            if c_msg and c_msg not in warns:
+                warns.append(c_msg)
+            if c_msg and c_msg not in lims:
+                lims.append(c_msg)
+    merged["contradiction_detected"] = combined_conflict
+    merged["warnings"] = warns
     merged["evidence_limitations"] = lims
     return merged
 
@@ -897,8 +989,8 @@ def build_agent_kb_tools(
     """Create LangChain @tool wrappers over KB-A and KB-B retrieval scoped to owner_id."""
 
     @tool("search_regional_regulatory_kb")
-    def search_regional_regulatory_kb(query: str, state: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Search KB-A for Indian state consumer, cultural, geographic, and regulatory evidence."""
+    def search_regional_regulatory_kb(query: str, state: Optional[str] = None, country: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Search KB-A for regional consumer, cultural, geographic, and regulatory evidence."""
         res = knowledge_retrieval_service.retrieve_knowledge(
             db=db,
             query_spec=RetrievalQuery(
@@ -906,7 +998,7 @@ def build_agent_kb_tools(
                 knowledge_types=[KnowledgeBaseType.KB_A],
                 limit=5,
                 state=state,
-                country="India",
+                country=country,
                 owner_id=owner_id,
             ),
         )
@@ -922,7 +1014,7 @@ def build_agent_kb_tools(
         ]
 
     @tool("search_product_analog_kb")
-    def search_product_analog_kb(query: str, state: Optional[str] = None) -> List[Dict[str, Any]]:
+    def search_product_analog_kb(query: str, state: Optional[str] = None, country: Optional[str] = None) -> List[Dict[str, Any]]:
         """Search KB-B for historical product expansion analogs and pricing case studies."""
         res = knowledge_retrieval_service.retrieve_knowledge(
             db=db,
@@ -931,7 +1023,7 @@ def build_agent_kb_tools(
                 knowledge_types=[KnowledgeBaseType.KB_B],
                 limit=5,
                 state=state,
-                country="India",
+                country=country,
                 owner_id=owner_id,
             ),
         )

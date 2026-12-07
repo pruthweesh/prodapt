@@ -389,7 +389,8 @@ def render_playbook_pdf_to_path(
             badge = f"[{item.claim_type.value}]"
             conf = f" (Confidence: {item.confidence})" if item.confidence else ""
             hr = " [HUMAN REVIEW]" if item.human_review_required else ""
-            line = f"<b>{_sanitize_text_for_pdf(item.label, limitations)}</b> {badge}{_sanitize_text_for_pdf(conf + hr, limitations)}: {_sanitize_text_for_pdf(item.value, limitations)}"
+            cits = f" [Sources: {', '.join(item.citation_keys)}]" if getattr(item, "citation_keys", None) else ""
+            line = f"<b>{_sanitize_text_for_pdf(item.label, limitations)}</b> {badge}{_sanitize_text_for_pdf(conf + hr + cits, limitations)}: {_sanitize_text_for_pdf(item.value, limitations)}"
             story.append(Paragraph(line, styles["body"]))
 
         for tbl in sec.tables:
@@ -404,6 +405,36 @@ def render_playbook_pdf_to_path(
             if tbl.rows:
                 story.append(_styled_table(tbl.columns, tbl.rows, styles, limitations, usable_width))
             story.append(Spacer(1, 3 * mm))
+
+        if sec.section_number == 16 and getattr(playbook, "citations", None):
+            cit_rows = [
+                [
+                    c.citation_key,
+                    _str(c.source_title, "Untitled"),
+                    _str(c.source_url, "No URL"),
+                    _str(c.publication_date, "Undated"),
+                    _str(c.retrieved_at, "N/A")[:10],
+                    _str(c.quality_label, "UNVERIFIED"),
+                ]
+                for c in playbook.citations[:35]
+            ]
+            if cit_rows:
+                story.append(
+                    Paragraph(
+                        _sanitize_text_for_pdf("Verified Source Traceability Log (URLs & Dates)", limitations),
+                        styles["h2"],
+                    )
+                )
+                story.append(
+                    _styled_table(
+                        ["Key", "Source Title", "URL", "Published", "Retrieved", "Quality"],
+                        cit_rows,
+                        styles,
+                        limitations,
+                        usable_width,
+                    )
+                )
+                story.append(Spacer(1, 3 * mm))
 
         for miss in sec.missing_data_notes:
             story.append(

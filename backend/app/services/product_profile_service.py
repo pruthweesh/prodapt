@@ -36,9 +36,12 @@ from .document_storage_service import (
 from .text_extraction_service import (
     ExtractionError,
     ScannedPDFUnsupportedError,
+    _build_manifest,
     _extract_docx,
     _extract_pdf,
+    _extract_txt,
     extract_csv_document,
+    extract_pptx_document,
     extract_xlsx_document,
     normalize_extracted_text,
 )
@@ -58,8 +61,11 @@ _DOC_EXTENSIONS = {
     ".pdf",
     ".docx",
     ".txt",
+    ".md",
+    ".json",
     ".csv",
     ".xlsx",
+    ".pptx",
 }
 
 _SAFE_STORED_ASSET_RE = re.compile(r"^[0-9a-f]{32}\.[a-z0-9]{2,5}$")
@@ -367,31 +373,12 @@ def _extract_document_with_manifest(content: bytes, ext: str, *, filename: str =
         manifest = dict(extracted.metadata.get("manifest") or {})
         manifest.setdefault("original_filename", filename)
         return extracted.normalized_text, manifest
-    if ext == ".txt":
-        for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
-            try:
-                text = normalize_extracted_text(content.decode(enc))
-                if not text:
-                    raise ExtractionError("Text file is empty.")
-                manifest = {
-                    "original_filename": filename,
-                    "file_type": "txt",
-                    "total_pages_or_sheets": 1,
-                    "processed_pages_or_sheets": [1],
-                    "empty_pages_or_sheets": [],
-                    "failed_pages_or_sheets": [],
-                    "extracted_text_sections": max(1, text.count("\n\n") + 1),
-                    "extracted_table_count": 0,
-                    "extracted_images_count": 0,
-                    "ocr_status": "NOT_NEEDED",
-                    "warnings": [],
-                    "unsupported_content": [],
-                    "processing_status": "COMPLETE",
-                }
-                return text, manifest
-            except UnicodeDecodeError:
-                continue
-        raise ExtractionError("Unable to decode text file encoding.")
+    if ext in (".txt", ".md", ".json"):
+        extracted = _extract_txt(content)
+        manifest = dict(extracted.metadata.get("manifest") or {})
+        manifest["file_type"] = ext.lstrip(".")
+        manifest.setdefault("original_filename", filename)
+        return extracted.normalized_text, manifest
     if ext == ".csv":
         extracted = extract_csv_document(content)
         manifest = dict(extracted.metadata.get("manifest") or {})
@@ -403,6 +390,17 @@ def _extract_document_with_manifest(content: bytes, ext: str, *, filename: str =
         except ExtractionError as exc:
             msg = str(exc)
             if "ZIP archive" in msg or "valid XLSX" in msg:
+                raise StorageValidationError(msg) from exc
+            raise
+        manifest = dict(extracted.metadata.get("manifest") or {})
+        manifest.setdefault("original_filename", filename)
+        return extracted.normalized_text, manifest
+    if ext == ".pptx":
+        try:
+            extracted = extract_pptx_document(content)
+        except ExtractionError as exc:
+            msg = str(exc)
+            if "ZIP archive" in msg or "valid PPTX" in msg:
                 raise StorageValidationError(msg) from exc
             raise
         manifest = dict(extracted.metadata.get("manifest") or {})
@@ -542,7 +540,7 @@ def save_product_document(
     ext = Path(clean_name).suffix.lower()
     if ext not in _DOC_EXTENSIONS:
         raise StorageValidationError(
-            f"Unsupported document format '{ext or 'none'}'. Allowed: PDF, DOCX, TXT, CSV, XLSX."
+            f"Unsupported document format '{ext or 'none'}'. Allowed: PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, JSON."
         )
 
     if ext == ".pdf":
@@ -565,11 +563,17 @@ def save_product_document(
     except ScannedPDFUnsupportedError as exc:
         ext_status = ExtractionStatus.UNSUPPORTED_VISION
         ext_err = str(exc)
+        if getattr(exc, "manifest", None):
+            doc_manifest = dict(exc.manifest)
+            doc_manifest.setdefault("original_filename", clean_name)
     except StorageValidationError:
         raise
     except ExtractionError as exc:
         ext_status = ExtractionStatus.FAILED
         ext_err = str(exc)
+        if getattr(exc, "manifest", None):
+            doc_manifest = dict(exc.manifest)
+            doc_manifest.setdefault("original_filename", clean_name)
 
     stored_filename, stored_path = _write_atomic_asset(product.id, ext, content, storage_dir=storage_dir)
 
@@ -1158,6 +1162,10 @@ def _reconcile_document_and_image_intelligence(
     doc_dims = (consolidated_fields.get("dimensions") or {}).get("value")
     doc_weight = (consolidated_fields.get("weight") or {}).get("value")
     doc_cost = (consolidated_fields.get("production_cost") or {}).get("value")
+    doc_pack = (consolidated_fields.get("packaging_materials") or {}).get("value")
+    doc_pack_size = (consolidated_fields.get("package_size") or {}).get("value")
+    doc_brand = (consolidated_fields.get("brand_name") or {}).get("value")
+    doc_origin = (consolidated_fields.get("origin_country") or {}).get("value")
 
     img_identities: List[str] = []
     img_materials: List[str] = []
@@ -1211,9 +1219,9 @@ def _reconcile_document_and_image_intelligence(
             }
         )
 
-    # 2. Document Materials vs Visual Material Appearance
+    # 2. Document Materials vs Direct Visual Material Appearance (excluding Tier-C speculative inferences)
     doc_mat_toks = _tok_set(doc_mats)
-    img_mat_toks = _tok_set(img_materials + vis_observed + vis_inferred)
+    img_mat_toks = _tok_set(img_materials + vis_observed)
     if doc_mat_toks and img_mat_toks:
         mat_overlap = doc_mat_toks & img_mat_toks
         if mat_overlap:
@@ -1260,15 +1268,66 @@ def _reconcile_document_and_image_intelligence(
             }
         )
 
-    # 4. Product Variants & Packaging vs Image Differences & Visible Packaging
-    if img_diffs or img_variants or vis_packaging:
+    # 4. Product Variants & Packaging vs Image Differences & Visible Packaging (actual token check)
+    if doc_pack or doc_pack_size or img_diffs or img_variants or vis_packaging:
+        doc_pack_toks = _tok_set(f"{doc_pack or ''} {doc_pack_size or ''}")
+        img_pack_toks = _tok_set(vis_packaging + img_variants)
+        if doc_pack_toks and img_pack_toks:
+            if doc_pack_toks & img_pack_toks:
+                pack_status = "CONSISTENT"
+                pack_note = "Visible packaging elements align with documented packaging specifications."
+            else:
+                pack_status = "DISCREPANCY_REQUIRES_CLARIFICATION"
+                pack_note = (
+                    f"Document packaging ('{doc_pack or doc_pack_size}') differs visually from image packaging "
+                    f"('{'; '.join(vis_packaging[:2] + img_variants[:2])}'). Confirm export vs retail pack."
+                )
+                discrepancies.append(
+                    {
+                        "dimension": "packaging_vs_visible_packaging",
+                        "document_value": str(doc_pack or doc_pack_size),
+                        "image_observation": "; ".join(vis_packaging[:2] + img_variants[:2]),
+                        "severity": "LOW",
+                        "clarification": pack_note,
+                    }
+                )
+                clarifications.append(pack_note)
+        else:
+            pack_status = "CONSISTENT"
+            pack_note = "Multi-view inspection captured angle/packaging differences without mutating document specs."
         comparisons.append(
             {
                 "dimension": "Variants & Packaging vs Multi-View Differences",
-                "document_value": "Packaging/variant context per uploaded documents",
+                "document_value": str(doc_pack or doc_pack_size or "Packaging/variant context per uploaded documents"),
                 "image_observation": "; ".join((img_variants[:2] + vis_packaging[:2] + img_diffs[:2])) or "Multiple views consistent",
-                "status": "CONSISTENT",
-                "note": "Multi-view inspection captured angle/packaging differences without mutating document specs.",
+                "status": pack_status,
+                "note": pack_note,
+            }
+        )
+
+    # 5. OCR / Label Text vs Documented Brand & Origin
+    if vis_texts and (doc_brand or doc_origin):
+        ocr_joined = " ".join(str(t) for t in vis_texts if t)
+        made_in_m = re.search(r"\bmade\s+in\s+([a-z][a-z\s]{2,25})", ocr_joined, re.I)
+        if made_in_m and doc_origin and str(doc_origin).strip().lower() not in made_in_m.group(1).lower():
+            note = f"Visible label OCR ('{made_in_m.group(0)}') differs from documented origin_country ('{doc_origin}')."
+            discrepancies.append(
+                {
+                    "dimension": "ocr_origin_vs_document_origin",
+                    "document_value": str(doc_origin),
+                    "image_observation": made_in_m.group(0),
+                    "severity": "HIGH",
+                    "clarification": note,
+                }
+            )
+            clarifications.append(note)
+        comparisons.append(
+            {
+                "dimension": "Readable Image Text vs Document Brand/Origin",
+                "document_value": f"Brand={doc_brand or 'Not specified'}, Origin={doc_origin or 'Not specified'}",
+                "image_observation": ocr_joined[:180],
+                "status": "DISCREPANCY_REQUIRES_CLARIFICATION" if (made_in_m and doc_origin and str(doc_origin).strip().lower() not in made_in_m.group(1).lower()) else "OBSERVED_NO_CONFLICT",
+                "note": "Checked visible OCR label text against documented brand and origin.",
             }
         )
 
@@ -1359,6 +1418,7 @@ def _extract_image_via_priority(asset: ProductAsset, img_path: Path) -> Dict[str
                         {k: v for k, v in vr.items() if k != "png_bytes"}
                         for vr in (res.get("view_results") or [])
                     ],
+                    "duplicate_views": list(res.get("duplicate_views") or []),
                     "visually_observed_attributes": merged_obs.get("direct_visual_observations") or [],
                     "visual_inferred_attributes": merged_obs.get("inferences") or [],
                     "model_interpretations": merged_obs.get("model_interpretations") or [],
@@ -1486,6 +1546,9 @@ def _llm_extract_image_fields(asset: ProductAsset, image_path: Path) -> Tuple[Op
         "4. Extract any clearly readable label text, ingredients/materials look, brand markings, dimensions/scale markings, or visible packaging details."
     )
     try:
+        from . import local_vision_service
+
+        det_meta, det_views, _ = local_vision_service.detect_and_crop_views(image_path, filename=asset.original_filename)
         parsed = generate_structured_from_image(
             image_bytes=img_bytes,
             mime_type=asset.mime_type,
@@ -1495,40 +1558,25 @@ def _llm_extract_image_fields(asset: ProductAsset, image_path: Path) -> Tuple[Op
         )
         raw = parsed.model_dump()
         mapped: Dict[str, Any] = {}
-        custom_map: Dict[str, Any] = {}
         visible_text = raw.pop("visible_label_text", None)
+        det_count = raw.pop("detected_view_count", None) or len(det_views) or int(det_meta.get("detected_view_count") or 1)
         visual_meta: Dict[str, Any] = {
-            "image_metadata": geom,
+            "image_metadata": {**geom, **(det_meta or {})},
             "visually_observed_attributes": [str(x).strip() for x in (raw.pop("visually_observed_attributes", None) or []) if x and str(x).strip()],
             "visual_inferred_attributes": [str(x).strip() for x in (raw.pop("visual_inferred_attributes", None) or []) if x and str(x).strip()],
-            "detected_view_count": raw.pop("detected_view_count", None) or (18 if geom.get("estimated_grid") else 1),
+            "model_interpretations": [str(x).strip() for x in (raw.get("view_descriptions") or []) if x and str(x).strip()],
+            "detected_view_count": det_count,
             "view_descriptions": [str(x).strip() for x in (raw.pop("view_descriptions", None) or []) if x and str(x).strip()],
             "visual_limitations": [str(x).strip() for x in (raw.pop("visual_limitations", None) or []) if x and str(x).strip()]
             or [
                 "Photographs show visual appearance only and cannot verify mineral composition, authenticity, exact weight, or structural strength."
             ],
         }
-        for k, v in raw.items():
-            if k == "selling_price":
-                if v is not None:
-                    mapped["base_price"] = v
-            elif k == "product_name":
-                if isinstance(v, str) and v.strip():
-                    mapped["name"] = v.strip()[:255]
-            elif k == "custom_attributes":
-                for item in v or []:
-                    attr_name = _normalize_custom_attr_key(item.get("name", ""))
-                    attr_val = str(item.get("value") or "").strip()
-                    if attr_name and attr_val and attr_name not in _CANONICAL_AND_IGNORE_KV_KEYS:
-                        custom_map[attr_name] = attr_val[:400]
-            elif isinstance(v, list):
-                cleaned = [str(item).strip() for item in v if item and str(item).strip()]
-                if cleaned:
-                    mapped[k] = cleaned
-            elif v is not None and str(v).strip():
-                mapped[k] = v.strip() if isinstance(v, str) else v
-        if custom_map:
-            mapped["custom_attributes"] = custom_map
+        # Only promote safe visual packaging cues into canonical hints; never override pricing, weight, dimensions, or origin
+        if raw.get("packaging_materials") and str(raw["packaging_materials"]).strip():
+            mapped["packaging_materials"] = str(raw["packaging_materials"]).strip()
+        if raw.get("product_name") and str(raw["product_name"]).strip():
+            visual_meta["structured_observations"] = {"object_identity_and_category": [str(raw["product_name"]).strip()]}
         mapped["_visual_analysis"] = visual_meta
         return mapped, visible_text, None
     except LLMError as exc:
@@ -1698,6 +1746,35 @@ def _build_provenance_tier(
     return "UNKNOWN"
 
 
+def _build_authoritative_provenance(
+    *,
+    chosen_source: str,
+    manual_val: Any,
+    has_conflict: bool,
+    is_resolved: bool,
+    verified: bool,
+    extraction_method: Optional[str] = None,
+) -> str:
+    """Map internal field origin to the canonical 8-value authoritative provenance taxonomy."""
+    if has_conflict and not is_resolved:
+        return "CONFLICTING"
+    if manual_val is not None:
+        return "USER_PROVIDED"
+    if chosen_source == "NOT_AVAILABLE":
+        return "UNKNOWN"
+    if chosen_source == "IMAGE":
+        return "IMAGE_OBSERVED"
+    if chosen_source == "DOCUMENT":
+        if verified:
+            return "DOCUMENT_VERIFIED"
+        if extraction_method and "llm" in str(extraction_method).lower():
+            return "DOCUMENT_VERIFIED"
+        return "DOCUMENT_VERIFIED"
+    if verified:
+        return "USER_PROVIDED"
+    return "UNKNOWN"
+
+
 def _generate_unique_product_name(
     db: Session,
     desired_name: str,
@@ -1820,11 +1897,7 @@ def extract_and_consolidate_profile(
                     }
                     asset.extracted_fields = llm_img
                     asset.extracted_text = vr.get("visible_text") or asset.extracted_text
-                    asset.extraction_status = (
-                        ExtractionStatus.PARTIAL
-                        if proc_status == "PARTIAL_ANALYSIS"
-                        else ExtractionStatus.EXTRACTED
-                    )
+                    asset.extraction_status = ExtractionStatus.EXTRACTED
                     asset.vision_used = True
                     asset.extraction_error = vr.get("error")
                     if vr.get("error"):
@@ -2026,8 +2099,11 @@ def extract_and_consolidate_profile(
         is_verified = bool(
             manual_val is not None
             or is_resolved
-            or (prev_entry and prev_entry.get("verified"))
-            or (product.profile_status == "CONFIRMED" and chosen_val is not None)
+            or (
+                prev_entry
+                and prev_entry.get("verified")
+                and _normalize_compare_value(prev_entry.get("value")) == _normalize_compare_value(chosen_val)
+            )
         )
         provenance_tier = _build_provenance_tier(
             chosen_source=chosen_source,
@@ -2036,6 +2112,14 @@ def extract_and_consolidate_profile(
             is_resolved=is_resolved,
             verified=is_verified,
         )
+        auth_provenance = _build_authoritative_provenance(
+            chosen_source=chosen_source,
+            manual_val=manual_val,
+            has_conflict=has_conflict and not is_rejected,
+            is_resolved=is_resolved,
+            verified=is_verified,
+            extraction_method=chosen_cand.get("extraction_method"),
+        )
 
         consolidated_fields[field_key] = {
             "field": field_key,
@@ -2043,6 +2127,7 @@ def extract_and_consolidate_profile(
             "value": chosen_val,
             "source": chosen_source,
             "provenance_tier": provenance_tier,
+            "authoritative_provenance": auth_provenance,
             "verified": is_verified,
             "rejected": is_rejected,
             "asset_id": chosen_cand.get("asset_id"),
@@ -2119,8 +2204,11 @@ def extract_and_consolidate_profile(
         is_verified = bool(
             manual_val is not None
             or is_resolved
-            or (prev_c_entry and prev_c_entry.get("verified"))
-            or (product.profile_status == "CONFIRMED" and chosen_val is not None)
+            or (
+                prev_c_entry
+                and prev_c_entry.get("verified")
+                and _normalize_compare_value(prev_c_entry.get("value")) == _normalize_compare_value(chosen_val)
+            )
         )
         provenance_tier = _build_provenance_tier(
             chosen_source=chosen_source,
@@ -2129,12 +2217,21 @@ def extract_and_consolidate_profile(
             is_resolved=is_resolved,
             verified=is_verified,
         )
+        auth_provenance = _build_authoritative_provenance(
+            chosen_source=chosen_source,
+            manual_val=manual_val,
+            has_conflict=has_conflict and not is_rejected,
+            is_resolved=is_resolved,
+            verified=is_verified,
+            extraction_method=chosen_cand.get("extraction_method"),
+        )
         consolidated_custom[ck] = {
             "key": ck,
             "label": label,
             "value": chosen_val,
             "source": chosen_source,
             "provenance_tier": provenance_tier,
+            "authoritative_provenance": auth_provenance,
             "verified": is_verified,
             "rejected": is_rejected,
             "asset_id": chosen_cand.get("asset_id"),
@@ -2189,11 +2286,18 @@ def extract_and_consolidate_profile(
             pass
         return None
 
+    mfg_entry = _money_entry(mfg_cost_val, eff_currency)
+    whs_entry = _money_entry(wholesale_val, eff_currency)
+    ret_entry = _money_entry(retail_val, eff_currency)
     commercial_financials: Dict[str, Any] = {
         "currency": eff_currency,
-        "manufacturing_cost": _money_entry(mfg_cost_val, eff_currency),
-        "wholesale_price": _money_entry(wholesale_val, eff_currency),
-        "retail_price": _money_entry(retail_val, eff_currency),
+        "manufacturing_cost": mfg_entry,
+        "wholesale_price": whs_entry,
+        "retail_price": ret_entry,
+        "manufacturing_cost_amount": mfg_entry.get("original_amount"),
+        "wholesale_price_amount": whs_entry.get("original_amount"),
+        "retail_price_amount": ret_entry.get("original_amount"),
+        "selling_price_amount": ret_entry.get("original_amount"),
         "production_capacity": (consolidated_fields.get("production_capacity") or {}).get("value"),
         "minimum_order_quantity": (consolidated_fields.get("minimum_order_quantity") or {}).get("value"),
         "lead_time": (consolidated_fields.get("lead_time") or {}).get("value"),
@@ -2330,6 +2434,29 @@ def extract_and_consolidate_profile(
 
     multi_view_same_product = (len(img_manifests) > 1 or total_detected_views > 1) and len(img_manifests) >= 1
 
+    # Detect exact duplicate uploaded images across the product
+    seen_img_hashes: Dict[str, str] = {}
+    duplicate_images: List[Dict[str, Any]] = []
+    duplicate_views_all: List[Dict[str, Any]] = []
+    for a in assets:
+        if a.asset_kind != AssetKind.IMAGE:
+            continue
+        af = dict(a.extracted_fields or {})
+        va = af.get("_visual_analysis") if isinstance(af.get("_visual_analysis"), dict) else {}
+        for dv in va.get("duplicate_views") or []:
+            duplicate_views_all.append({"image_id": str(a.id), "filename": a.original_filename, **dv})
+        if a.sha256_hash:
+            if a.sha256_hash in seen_img_hashes:
+                duplicate_images.append(
+                    {
+                        "original_filename": seen_img_hashes[a.sha256_hash],
+                        "duplicate_filename": a.original_filename,
+                        "sha256_hash": a.sha256_hash,
+                    }
+                )
+            else:
+                seen_img_hashes[a.sha256_hash] = a.original_filename
+
     doc_img_cross_check = _reconcile_document_and_image_intelligence(
         consolidated_fields=consolidated_fields,
         img_manifests=img_manifests,
@@ -2340,6 +2467,19 @@ def extract_and_consolidate_profile(
         vis_texts=vis_texts,
         vision_any_extracted=vision_any_extracted,
     )
+    for disc in doc_img_cross_check.get("discrepancies") or []:
+        if disc.get("severity") in ("HIGH", "MEDIUM"):
+            contradictions.append(
+                {
+                    "field": f"image_vs_doc:{disc.get('dimension')}",
+                    "label": disc.get("dimension"),
+                    "candidates": [
+                        {"source": "DOCUMENT", "value": disc.get("document_value")},
+                        {"source": "IMAGE", "value": disc.get("image_observation")},
+                    ],
+                    "clarification": disc.get("clarification"),
+                }
+            )
 
     image_intelligence = {
         "vision_status": vision_status,
@@ -2355,6 +2495,9 @@ def extract_and_consolidate_profile(
         "processing_provider": ", ".join(chosen_providers) if chosen_providers else "none",
         "treated_as_single_coherent_product": multi_view_same_product,
         "image_manifest": img_manifests,
+        "duplicate_images": duplicate_images,
+        "duplicate_views": duplicate_views_all,
+        "direct_visual_observations": list(dict.fromkeys(vis_observed)),
         "visually_observed_attributes": list(dict.fromkeys(vis_observed)),
         "model_interpretations": list(dict.fromkeys(vis_interpretations)),
         "inferred_attributes": list(dict.fromkeys(vis_inferred)),

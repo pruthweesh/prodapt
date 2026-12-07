@@ -22,6 +22,27 @@ from . import product_profile_service
 logger = logging.getLogger(__name__)
 
 
+PROVENANCE_DOCUMENT_VERIFIED = "DOCUMENT_VERIFIED"
+PROVENANCE_IMAGE_OBSERVED = "IMAGE_OBSERVED"
+PROVENANCE_EXTERNALLY_VERIFIED = "EXTERNALLY_VERIFIED"
+PROVENANCE_USER_PROVIDED = "USER_PROVIDED"
+PROVENANCE_MODEL_INFERRED = "MODEL_INFERRED"
+PROVENANCE_ESTIMATED = "ESTIMATED"
+PROVENANCE_UNKNOWN = "UNKNOWN"
+PROVENANCE_CONFLICTING = "CONFLICTING"
+
+AUTHORITATIVE_PROVENANCE_LABELS = (
+    PROVENANCE_DOCUMENT_VERIFIED,
+    PROVENANCE_IMAGE_OBSERVED,
+    PROVENANCE_EXTERNALLY_VERIFIED,
+    PROVENANCE_USER_PROVIDED,
+    PROVENANCE_MODEL_INFERRED,
+    PROVENANCE_ESTIMATED,
+    PROVENANCE_UNKNOWN,
+    PROVENANCE_CONFLICTING,
+)
+
+
 def build_unified_product_context(
     db: Session,
     *,
@@ -59,6 +80,13 @@ def build_unified_product_context(
         val = entry.get("value")
         src = entry.get("source")
         tier = entry.get("provenance_tier") or src
+        auth_prov = entry.get("authoritative_provenance") or (
+            PROVENANCE_CONFLICTING if (src == "CONFLICTING" or tier == "CONFLICTING")
+            else PROVENANCE_USER_PROVIDED if (src == "MANUAL" or tier == "USER_CONFIRMED")
+            else PROVENANCE_IMAGE_OBSERVED if (src == "IMAGE" or tier == "EXTRACTED_IMAGE")
+            else PROVENANCE_DOCUMENT_VERIFIED if (src == "DOCUMENT" or tier in ("EXTRACTED_DOCUMENT", "USER_APPROVED_EXTRACTED"))
+            else PROVENANCE_UNKNOWN
+        )
         if val in (None, "", []):
             continue
         field_sources[key] = {
@@ -66,6 +94,7 @@ def build_unified_product_context(
             "value": val,
             "source": src,
             "provenance_tier": tier,
+            "authoritative_provenance": auth_prov,
             "filename": entry.get("filename"),
             "page_number": entry.get("page_number"),
             "confidence": entry.get("confidence"),
@@ -160,7 +189,7 @@ def build_unified_product_context(
     elif job is not None and (job_state or job_city):
         from .geography_service import infer_target_country
 
-        inferred_c = infer_target_country(str(job_state or job_city), state=job_state, default="India")
+        inferred_c = infer_target_country(str(job_state or job_city), state=job_state, default="Global")
         resolved_targets = [
             {
                 "country": inferred_c,
@@ -186,7 +215,10 @@ def build_unified_product_context(
         from .geography_service import infer_target_country
 
         primary_loc = resolved_targets[0].get("state") if resolved_targets else None
-        primary_country = infer_target_country(primary_loc, default="Global")
+        primary_country = (
+            resolved_targets[0].get("country") if resolved_targets and resolved_targets[0].get("country")
+            else infer_target_country(primary_loc, default="Global")
+        )
         product_name_val = (
             confirmed_facts.get("name")
             or approved_extracted_facts.get("name")
@@ -225,7 +257,14 @@ def build_unified_product_context(
                     "published_date": r.published_date,
                     "retrieved_at": r.retrieved_at,
                     "source_type": r.source_type,
+                    "authority_category": getattr(r, "authority_category", r.source_type),
+                    "quality_label": getattr(r, "quality_label", None),
+                    "quality_score": getattr(r, "quality_score", r.score),
+                    "freshness_status": getattr(r, "freshness_status", None),
+                    "verification_state": getattr(r, "verification_state", r.verification_status),
                     "verification_status": r.verification_status,
+                    "country": getattr(r, "country", None) or primary_country,
+                    "limitations": list(getattr(r, "limitations", []) or []),
                     "snippet": r.snippet,
                     "score": r.score,
                 }
@@ -233,10 +272,12 @@ def build_unified_product_context(
             ],
         }
 
+    asset_sig = ",".join(f"{a.id}:{a.sha256_hash[:8]}:{a.extraction_status.value}" for a in assets)
     version_parts = [
         product.updated_at.isoformat() if product.updated_at else "no-ts",
         product.profile_confirmed_at.isoformat() if product.profile_confirmed_at else "draft",
         str(len(assets)),
+        asset_sig,
     ]
     from .product_domain_service import build_layered_product_intelligence
 

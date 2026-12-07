@@ -109,10 +109,15 @@ def compute_profitability_and_breakeven(
         f"Gross Profit = selling_price ({selling_price}) - total_cogs ({total_cogs}) = {gross_profit} {currency}",
         f"Gross Margin (%) = (gross_profit / selling_price) * 100 = {gross_margin_pct}%",
     ]
+    gross_margin_verified = bool(packaging_cost is not None and distribution_cost is not None)
+    if not gross_margin_verified:
+        formula_notes.append(
+            "WARNING: Partial unit COGS only (packaging or distribution cost omitted); gross_margin_pct excludes missing fulfillment/export expenses."
+        )
     if packaging_cost is None:
-        missing.append("packaging_cost (treated as 0 only in partial COGS note; supply for exact margin)")
+        missing.append("packaging_cost (omitted; supply for exact margin)")
     if distribution_cost is None:
-        missing.append("distribution_cost (supply for exact landed margin)")
+        missing.append("distribution_cost (omitted; supply for exact landed margin)")
 
     prof = ProfitabilityMetrics(
         available=True,
@@ -125,6 +130,7 @@ def compute_profitability_and_breakeven(
         total_unit_cogs=total_cogs,
         gross_profit=gross_profit,
         gross_margin_pct=gross_margin_pct,
+        gross_margin_verified=gross_margin_verified,
         contribution_margin=contribution_margin,
         missing_inputs=missing,
         formula_notes=formula_notes,
@@ -292,6 +298,9 @@ def build_landed_cost_model(
     packaging_cost: Optional[Decimal] = None,
     distribution_cost: Optional[Decimal] = None,
     marketing_cost_per_unit: Optional[Decimal] = None,
+    fx_rate: Optional[Decimal] = None,
+    fx_rate_date: Optional[str] = None,
+    fx_rate_source: Optional[str] = None,
     is_cross_border: bool = True,
     domain_key: str = "other_products",
 ) -> LandedCostModel:
@@ -350,7 +359,12 @@ def build_landed_cost_model(
         _comp("Marketing, FX Conversion & Breakage Contingency", "commercial_risk", "SUPPLIED" if mkt_d is not None else "UNVERIFIED_REQUIRED", mkt_d, source_currency if mkt_d is not None else None, "Supplied marketing unit budget; add FX and claims reserve." if mkt_d is not None else "Include FX buffer, demo/pilot marketing, and transit-damage contingency."),
     ]
     unverified_cnt = sum(1 for c in components if c.status == "UNVERIFIED_REQUIRED")
+    missing_cost_inputs = [c.component for c in components if c.status == "UNVERIFIED_REQUIRED"]
+    supplied_cost_items = [amt for amt in (mfg_d, pkg_d, dist_d, mkt_d) if amt is not None]
+    verified_subtotal = _q2(sum(supplied_cost_items)) if supplied_cost_items else None
     export_verified = (unverified_cnt == 0 and mfg_d is not None and ret_d is not None)
+    est_landed = verified_subtotal if export_verified else None
+    eff_fx = _q2(fx_rate) if fx_rate is not None else (Decimal("1.00") if source_currency == target_currency else None)
     note = (
         f"Supplied origin figures in {source_currency} give an exact ex-factory spread only; "
         f"{unverified_cnt} landed-cost / destination trade components remain unverified before true {target_currency} net export margin can be guaranteed."
@@ -368,6 +382,12 @@ def build_landed_cost_model(
         wholesale_to_retail_spread=channel_spread,
         export_net_margin_verified=export_verified,
         unverified_cost_count=unverified_cnt,
+        verified_supplied_subtotal=verified_subtotal,
+        estimated_total_landed_cost=est_landed,
+        fx_rate_applied=eff_fx,
+        fx_rate_date=fx_rate_date,
+        fx_rate_source=fx_rate_source or ("SAME_CURRENCY" if source_currency == target_currency else "UNAVAILABLE_NO_LIVE_FX"),
+        missing_cost_inputs=missing_cost_inputs,
         components=components,
         interpretation_note=note,
     )

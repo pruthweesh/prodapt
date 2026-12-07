@@ -222,7 +222,11 @@ def _resolve_location_context(
     canonical_state = approved_map.get(cleaned_state.lower())
     if canonical_state is None:
         if use_flexible and cleaned_state and len(cleaned_state) <= 100:
-            canonical_state = cleaned_state.title()
+            from ...services.geography_service import normalize_country_name
+
+            canonical_state = normalize_country_name(cleaned_state) or (
+                cleaned_state if cleaned_state.isupper() and len(cleaned_state) <= 5 else cleaned_state.title()
+            )
         else:
             raise AgentValidationError(
                 f"Location '{raw_state}' is outside the approved MVP scope ({', '.join(approved_map.values())})."

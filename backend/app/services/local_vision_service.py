@@ -361,6 +361,16 @@ def detect_and_crop_views(
     except Exception as exc:
         return meta, [], f"Failed to decode image ({type(exc).__name__}): {exc}"
 
+    def _compute_dhash(img_obj: Image.Image, hash_size: int = 8) -> str:
+        gray = img_obj.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.BILINEAR)
+        px = list(gray.tobytes())
+        bits = 0
+        for row in range(hash_size):
+            off = row * (hash_size + 1)
+            for col in range(hash_size):
+                bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+        return f"{bits:016x}"
+
     def _encode_crop(img_obj: Image.Image, label: str, bbox: Tuple[int, int, int, int]) -> Dict[str, Any]:
         cw, ch = img_obj.size
         resized = img_obj
@@ -377,6 +387,7 @@ def detect_and_crop_views(
             "crop_width": resized.width,
             "crop_height": resized.height,
             "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "dhash": _compute_dhash(resized),
             "png_bytes": raw_bytes,
         }
 
@@ -719,6 +730,24 @@ def analyze_image_with_local_ollama(
             "error": decode_err or "No decodable views extracted from image.",
         }
 
+    if not _is_local_vision_enabled():
+        return {
+            "image_id": image_id,
+            "original_filename": original_filename,
+            "role": role_or_category,
+            "status": VISION_STATUS_UNAVAILABLE,
+            "provider": "ollama",
+            "model": target_model,
+            "cached": False,
+            "image_metadata": meta,
+            "views_detected": len(views),
+            "views_succeeded": 0,
+            "views_partially_analyzed": 0,
+            "views_failed": len(views),
+            "view_results": [],
+            "error": "Local Ollama vision analysis is disabled (LOCAL_VISION_ENABLED=false).",
+        }
+
     # Check if every view is already cached before touching Ollama daemon
     cached_hits: Dict[int, Dict[str, Any]] = {}
     for v in views:
@@ -797,6 +826,10 @@ def analyze_image_with_local_ollama(
                     "view_index": v["view_index"],
                     "view_label": v["view_label"],
                     "bbox": v["bbox"],
+                    "crop_width": v.get("crop_width"),
+                    "crop_height": v.get("crop_height"),
+                    "sha256": v.get("sha256"),
+                    "dhash": v.get("dhash"),
                     "status": "ANALYZED",
                     "cached": was_cached,
                     "observation": obs.model_dump(mode="json"),
@@ -810,6 +843,10 @@ def analyze_image_with_local_ollama(
                     "view_index": v["view_index"],
                     "view_label": v["view_label"],
                     "bbox": v["bbox"],
+                    "crop_width": v.get("crop_width"),
+                    "crop_height": v.get("crop_height"),
+                    "sha256": v.get("sha256"),
+                    "dhash": v.get("dhash"),
                     "status": "FAILED",
                     "cached": False,
                     "observation": None,
@@ -832,6 +869,10 @@ def analyze_image_with_local_ollama(
                     "view_index": v["view_index"],
                     "view_label": v["view_label"],
                     "bbox": v["bbox"],
+                    "crop_width": v.get("crop_width"),
+                    "crop_height": v.get("crop_height"),
+                    "sha256": v.get("sha256"),
+                    "dhash": v.get("dhash"),
                     "status": "ANALYZED",
                     "cached": was_cached,
                     "retried": True,
@@ -857,6 +898,29 @@ def analyze_image_with_local_ollama(
     else:
         img_status = VISION_STATUS_LOCAL_AI
 
+    # Detect exact or near-duplicate panels within the image via sha256 & 64-bit dhash
+    duplicate_views: List[Dict[str, Any]] = []
+    for i in range(len(view_results)):
+        va = view_results[i]
+        for j in range(i + 1, len(view_results)):
+            vb = view_results[j]
+            same_sha = bool(va.get("sha256") and va.get("sha256") == vb.get("sha256"))
+            near_dhash = False
+            if va.get("dhash") and vb.get("dhash"):
+                try:
+                    hamming = bin(int(va["dhash"], 16) ^ int(vb["dhash"], 16)).count("1")
+                    near_dhash = hamming <= 4
+                except ValueError:
+                    pass
+            if same_sha or near_dhash:
+                duplicate_views.append(
+                    {
+                        "view_a": va["view_label"],
+                        "view_b": vb["view_label"],
+                        "match_type": "EXACT_SHA256" if same_sha else "NEAR_DUPLICATE_DHASH",
+                    }
+                )
+
     merged = _merge_view_observations(view_results, meta=meta)
     return {
         "image_id": image_id,
@@ -871,6 +935,7 @@ def analyze_image_with_local_ollama(
         "views_succeeded": succeeded,
         "views_partially_analyzed": 1 if (0 < succeeded < len(views)) else 0,
         "views_failed": failed,
+        "duplicate_views": duplicate_views,
         "view_results": view_results,
         "consolidated_observation": merged,
         "error": "; ".join(r["error"] for r in view_results if r.get("error"))[:300] or None,
