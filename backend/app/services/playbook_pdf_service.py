@@ -410,11 +410,11 @@ def render_playbook_pdf_to_path(
             cit_rows = [
                 [
                     c.citation_key,
-                    _str(c.source_title, "Untitled"),
-                    _str(c.source_url, "No URL"),
-                    _str(c.publication_date, "Undated"),
-                    _str(c.retrieved_at, "N/A")[:10],
-                    _str(c.quality_label, "UNVERIFIED"),
+                    str(getattr(c, "source_title", None) or "Untitled"),
+                    str(getattr(c, "source_url", None) or "No URL"),
+                    str(getattr(c, "publication_date", None) or "Undated"),
+                    str(getattr(c, "retrieved_at", None) or "N/A")[:10],
+                    str(getattr(c, "quality_label", None) or "UNVERIFIED"),
                 ]
                 for c in playbook.citations[:35]
             ]

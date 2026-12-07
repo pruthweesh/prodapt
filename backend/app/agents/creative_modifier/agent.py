@@ -511,7 +511,7 @@ def run_creative_modifier(
             kept_bucket = []
             for item in bucket:
                 if _detect_unsupported_claims([item.localized_content]):
-                    item.requires_human_review = True
+                    item.human_review_needed = True
                     human_review.append(f"Removed/withheld unverified claim copy: '{item.localized_content[:80]}'")
                 else:
                     kept_bucket.append(item)

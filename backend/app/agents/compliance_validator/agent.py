@@ -563,6 +563,9 @@ def run_compliance_validator(
             co.regional_language_adaptations,
         ):
             claim_texts.extend(item.localized_content for item in bucket)
+        for flagged in getattr(co, "unsupported_claims_detected", None) or []:
+            if getattr(flagged, "claim_text", None):
+                claim_texts.append(flagged.claim_text)
 
     unsupported_claims = _detect_unsupported_claims(claim_texts)
     claim_chunk = _find_reg_chunk("claim", "advertis", "health", "fssai")

@@ -450,7 +450,11 @@ def _tool_get_pipeline_context(
                 "cross_agent_conflicts": (od.get("cross_agent_conflicts") or [])[:4],
                 "strategy_b_adaptation_proposal": od.get("strategy_b_adaptation_proposal"),
                 "strategy_b_value_discovery": od.get("strategy_b_value_discovery"),
-                "strategy_b_opportunity_portfolio": (od.get("strategy_b_opportunity_portfolio") or [])[:4],
+                "strategy_b_opportunity_portfolio": (
+                    od.get("strategy_b_opportunity_portfolio")[:4]
+                    if isinstance(od.get("strategy_b_opportunity_portfolio"), list)
+                    else od.get("strategy_b_opportunity_portfolio")
+                ),
                 "landed_cost_model": od.get("landed_cost_model"),
                 "distribution_strategy": [
                     {

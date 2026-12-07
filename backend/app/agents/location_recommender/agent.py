@@ -87,11 +87,10 @@ _STRATEGY_A_DIMENSIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("market_demand", "Market demand", ("demand", "market", "growth", "import", "collector", "buyer", "sales", "trade")),
     ("customer_suitability", "Customer suitability", ("customer", "buyer", "audience", "segment", "architect", "collector", "temple", "garden", "hotel")),
     ("competition", "Competition", ("compet", "supplier", "substitute", "artisan", "gallery", "marketplace", "saturated", "niche")),
-    ("commercial_feasibility", "Commercial feasibility", ("price", "margin", "willingness", "wholesale", "retail", "duty", "tariff", "cost", "pricing")),
-    ("logistics", "Logistics", ("freight", "shipping", "container", "port", "crating", "weight", "kg", "breakage", "customs")),
-    ("local_resources", "Local resources & craftsmanship", ("material", "craft", "artisan", "supplier", "local", "manufacturing", "workshop", "talent")),
+    ("commercial_feasibility", "Commercial feasibility", ("price", "margin", "willingness", "wholesale", "retail", "duty", "tariff", "cost", "pricing", "local", "resource", "supplier", "talent", "ecosystem")),
+    ("logistics", "Logistics", ("freight", "shipping", "container", "port", "crating", "weight", "kg", "breakage", "customs", "material", "workshop", "manufacturing")),
     ("regulatory_suitability", "Regulatory suitability", ("customs", "tariff", "hs code", "import", "regulation", "fumigation", "ispm", "compliance", "inspection")),
-    ("cultural_product_suitability", "Cultural & product suitability", ("cultur", "heritage", "decor", "symbol", "feng shui", "guardian", "design", "tradition", "aesthetic")),
+    ("cultural_product_suitability", "Cultural & product suitability", ("cultur", "heritage", "decor", "symbol", "feng shui", "guardian", "design", "tradition", "aesthetic", "craft", "artisan")),
 )
 
 
@@ -229,6 +228,7 @@ def _resolve_candidates(
     domain_key: str = "other_products",
     expansion_objective: Optional[str] = None,
     max_locations: int = 3,
+    prefer_domestic_states: bool = False,
 ) -> tuple[List[str], List[str]]:
     """Validate, deduplicate, and resolve candidate states or international markets."""
     from ...services.geography_service import (
@@ -265,7 +265,7 @@ def _resolve_candidates(
 
     origin_low = (origin_country or "").strip().lower()
     obj_low = (expansion_objective or "").lower()
-    wants_domestic_india = any(
+    wants_domestic_india = prefer_domestic_states or any(
         kw in obj_low for kw in ("pan-india", "within india", "domestic india", "indian states")
     )
     wants_international = flexible_geography and not wants_domestic_india and (
@@ -528,6 +528,15 @@ def run_location_recommender(
         and candidates
         and len(candidates) < max(payload.max_locations, 4)
     ):
+        has_only_indian_states = bool(
+            candidates
+            and all(c.lower() in {s.lower() for s in settings.SUPPORTED_EXPANSION_STATES} for c in candidates)
+            and (not origin_country or origin_country.strip().lower() == "india")
+            and not any(
+                kw in (eff_objective or "").lower()
+                for kw in ("foreign", "international", "global", "overseas", "export", "worldwide", "abroad", "cross-border")
+            )
+        )
         extra_pool, _ = _resolve_candidates(
             None,
             excluded_all,
@@ -536,6 +545,7 @@ def run_location_recommender(
             domain_key=domain_spec.domain_key,
             expansion_objective=eff_objective,
             max_locations=payload.max_locations,
+            prefer_domestic_states=has_only_indian_states,
         )
         excluded_set = {loc.strip().lower() for loc in excluded_all if loc and loc.strip()}
         for extra_st in extra_pool:

@@ -162,4 +162,55 @@ describe('LocationMap (OpenStreetMap + Leaflet)', () => {
     fireEvent.doubleClick(screen.getByTestId('mock-osm-tilelayer'))
     expect(screen.getByRole('alert')).toHaveTextContent(/OpenStreetMap tiles could not be loaded/i)
   })
+
+  it('extracts worldwide Strategy A/B markers across non-India continents safely', async () => {
+    const { extractVerifiedMapMarkers } = await import('../utils/formatters')
+    const markers = extractVerifiedMapMarkers({
+      locationOutput: {
+        recommendations: [
+          {
+            location: 'Japan',
+            country: 'Japan',
+            suggested_cities: ['Tokyo', 'Kyoto'],
+            latitude: 35.6762,
+            longitude: 139.6503,
+            selection_type: 'AI_DISCOVERED',
+            is_mandatory: false,
+            confidence: 'medium',
+          },
+          {
+            location: 'Brazil',
+            country: 'Brazil',
+            suggested_cities: ['São Paulo'],
+            latitude: -23.5505,
+            longitude: -46.6333,
+            selection_type: 'MANDATORY',
+            is_mandatory: true,
+            confidence: 'high',
+          },
+          {
+            location: 'Australia',
+            country: 'Australia',
+            suggested_cities: ['Sydney'],
+            latitude: -33.8688,
+            longitude: 151.2093,
+            selection_type: 'AI_DISCOVERED',
+            is_mandatory: false,
+            confidence: 'medium',
+          },
+        ],
+      },
+    })
+
+    expect(markers).toHaveLength(3)
+    expect(markers.map((m) => m.label)).toEqual([
+      'Tokyo, Japan',
+      'São Paulo, Brazil',
+      'Sydney, Australia',
+    ])
+
+    render(<LocationMap locations={markers} />)
+    expect(screen.getAllByTestId('leaflet-marker')).toHaveLength(3)
+    expect(screen.getByText(/Brazil/i)).toBeInTheDocument()
+  })
 })
