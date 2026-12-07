@@ -171,6 +171,7 @@ describe('LocationMap (OpenStreetMap + Leaflet)', () => {
           {
             location: 'Japan',
             country: 'Japan',
+            rank: 1,
             suggested_cities: ['Tokyo', 'Kyoto'],
             latitude: 35.6762,
             longitude: 139.6503,
@@ -181,6 +182,7 @@ describe('LocationMap (OpenStreetMap + Leaflet)', () => {
           {
             location: 'Brazil',
             country: 'Brazil',
+            rank: 2,
             suggested_cities: ['São Paulo'],
             latitude: -23.5505,
             longitude: -46.6333,
@@ -191,6 +193,7 @@ describe('LocationMap (OpenStreetMap + Leaflet)', () => {
           {
             location: 'Australia',
             country: 'Australia',
+            rank: 3,
             suggested_cities: ['Sydney'],
             latitude: -33.8688,
             longitude: 151.2093,
@@ -203,11 +206,8 @@ describe('LocationMap (OpenStreetMap + Leaflet)', () => {
     })
 
     expect(markers).toHaveLength(3)
-    expect(markers.map((m) => m.label)).toEqual([
-      'Tokyo, Japan',
-      'São Paulo, Brazil',
-      'Sydney, Australia',
-    ])
+    expect(markers.map((m) => m.title)).toEqual(['Japan', 'Brazil', 'Australia'])
+    expect(markers.map((m) => m.city)).toEqual(['Tokyo', 'São Paulo', 'Sydney'])
 
     render(<LocationMap locations={markers} />)
     expect(screen.getAllByTestId('leaflet-marker')).toHaveLength(3)
