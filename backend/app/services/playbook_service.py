@@ -179,7 +179,7 @@ def _collect_citations(
                 source_title=sd.get("title") or "External Web Source",
                 source_url=url,
                 publisher=sd.get("publisher"),
-                publication_date=sd.get("published_date") or sd.get("retrieved_at"),
+                publication_date=sd.get("published_date") or None,
                 source_type=auth_cat or "EXTERNAL_WEB",
                 authority_category=auth_cat,
                 quality_label=sd.get("quality_label"),
@@ -218,12 +218,24 @@ def _collect_agent_provenance_summary(
         if llm_ok:
             llm_agents.append(agent_name)
         agent_prov[agent_name] = {
+            "agent_name": prov.get("agent_name") or agent_name,
             "execution_mode": mode,
+            "final_execution_mode": prov.get("final_execution_mode") or mode,
             "provenance_status": prov_status,
+            "primary_provider": prov.get("primary_provider"),
+            "actual_provider_used": prov.get("actual_provider_used") or prov.get("llm_provider"),
+            "actual_model": prov.get("actual_model") or prov.get("llm_model"),
             "llm_provider": prov.get("llm_provider"),
             "llm_model": prov.get("llm_model"),
+            "attempt_count": int(prov.get("attempt_count") or 0),
+            "request_token_estimate": prov.get("request_token_estimate"),
+            "response_token_usage": prov.get("response_token_usage"),
+            "total_token_usage": prov.get("total_token_usage"),
+            "response_status": prov.get("response_status"),
+            "retry_reason": prov.get("retry_reason"),
             "fallback_used": fb_used,
             "fallback_reason": prov.get("fallback_reason") or exec_meta.get("llm_fallback_reason"),
+            "validation_status": prov.get("validation_status"),
             "source_count": int(prov.get("source_count") or 0),
             "source_quality": prov.get("source_quality"),
             "analysis_confidence": prov.get("analysis_confidence") or payload.get("confidence"),
@@ -378,7 +390,16 @@ def _build_sections(
 
     def _field_prov(key: str) -> Optional[str]:
         fs = _as_dict(uc_field_sources.get(key))
-        return fs.get("authoritative_provenance") or fs.get("provenance_tier")
+        return fs.get("provenance_classification") or fs.get("authoritative_provenance") or fs.get("provenance_tier")
+
+    def _field_claim_type(key: str) -> PlaybookClaimType:
+        fs = _as_dict(uc_field_sources.get(key))
+        pcls = str(fs.get("provenance_classification") or "")
+        if fs.get("is_illustrative") or pcls == "ILLUSTRATIVE_SAMPLE_VALUE":
+            return PlaybookClaimType.ILLUSTRATIVE_SCENARIO
+        if pcls in ("CONFLICTED", "UNKNOWN", "AI_ASSUMPTION", "AI_ESTIMATE"):
+            return PlaybookClaimType.ASSUMPTION
+        return PlaybookClaimType.FACT
 
     eff_currency = (
         uc_comm.get("currency")
@@ -429,21 +450,21 @@ def _build_sections(
         )
     )
     s2_items: List[PlaybookItem] = [
-        PlaybookItem(label="Product Name", value=product.name, provenance=_field_prov("name"), claim_type=PlaybookClaimType.FACT, citation_keys=_cits_for("product_profiler")),
+        PlaybookItem(label="Product Name", value=product.name, provenance=_field_prov("name"), claim_type=_field_claim_type("name"), citation_keys=_cits_for("product_profiler")),
         PlaybookItem(label="Product Type", value=product.product_type.value, claim_type=PlaybookClaimType.FACT),
-        PlaybookItem(label="Category", value=_str(product.category or pp_profile.get("category")), provenance=_field_prov("category"), claim_type=PlaybookClaimType.FACT),
-        PlaybookItem(label="Description", value=_str(product.description or pp_profile.get("description")), provenance=_field_prov("description"), claim_type=PlaybookClaimType.FACT),
+        PlaybookItem(label="Category", value=_str(product.category or pp_profile.get("category")), provenance=_field_prov("category"), claim_type=_field_claim_type("category")),
+        PlaybookItem(label="Description", value=_str(product.description or pp_profile.get("description")), provenance=_field_prov("description"), claim_type=_field_claim_type("description")),
         PlaybookItem(
             label="Base Selling Price",
             value=f"{eff_currency} {eff_base_price}" if eff_base_price is not None else "Unavailable",
             provenance=_field_prov("base_price"),
-            claim_type=PlaybookClaimType.FACT,
+            claim_type=_field_claim_type("base_price"),
         ),
     ]
     if eff_wholesale is not None:
-        s2_items.append(PlaybookItem(label="Wholesale Price", value=f"{eff_currency} {eff_wholesale}", provenance=_field_prov("wholesale_price"), claim_type=PlaybookClaimType.FACT))
+        s2_items.append(PlaybookItem(label="Wholesale Price", value=f"{eff_currency} {eff_wholesale}", provenance=_field_prov("wholesale_price"), claim_type=_field_claim_type("wholesale_price")))
     if eff_mfg_cost is not None:
-        s2_items.append(PlaybookItem(label="Unit Manufacturing Cost", value=f"{eff_currency} {eff_mfg_cost}", provenance=_field_prov("production_cost"), claim_type=PlaybookClaimType.FACT))
+        s2_items.append(PlaybookItem(label="Unit Manufacturing Cost", value=f"{eff_currency} {eff_mfg_cost}", provenance=_field_prov("production_cost"), claim_type=_field_claim_type("production_cost")))
     for fk, lbl_name in (
         ("origin_location", "Origin Location"),
         ("origin_country", "Origin Country"),
@@ -459,7 +480,7 @@ def _build_sections(
             or _as_dict(pp_profile.get("additional_info")).get(fk)
         )
         if fv:
-            s2_items.append(PlaybookItem(label=lbl_name, value=_str(fv), provenance=_field_prov(fk), claim_type=PlaybookClaimType.FACT))
+            s2_items.append(PlaybookItem(label=lbl_name, value=_str(fv), provenance=_field_prov(fk), claim_type=_field_claim_type(fk)))
 
     # Consolidate normalized custom attributes without duplicating user_attribute/snake_case keys
     import re
@@ -505,6 +526,8 @@ def _build_sections(
             s2_items.append(PlaybookItem(label="Uploaded Document Extraction Manifest", value=" | ".join(doc_summary_bits), provenance="DOCUMENT_VERIFIED", claim_type=PlaybookClaimType.FACT))
     uc_img_intel = _as_dict(uc_dict.get("image_intelligence"))
     img_intel_list = _as_list(uc_img_intel.get("image_manifest")) or _as_list(prod_meta.get("image_intelligence"))
+    s2_tables: List[PlaybookTable] = []
+    s2_warnings: List[str] = []
     if img_intel_list or uc_img_intel.get("uploaded_images_count"):
         img_bits = [
             f"{m.get('original_filename') or m.get('filename', 'image')}: {m.get('dimensions') or str(m.get('width')) + 'x' + str(m.get('height'))}, "
@@ -514,6 +537,32 @@ def _build_sections(
         ]
         if img_bits:
             s2_items.append(PlaybookItem(label="Image Intelligence & Vision Status", value=" | ".join(img_bits), provenance="IMAGE_OBSERVED", claim_type=PlaybookClaimType.FACT))
+        panel_rows = [
+            [
+                _str(vr.get("image_filename")),
+                _str(vr.get("panel_index")),
+                _str(vr.get("panel_label")),
+                _str(vr.get("status")),
+                _str(vr.get("summary") or vr.get("error") or "No observation recorded")[:140],
+            ]
+            for vr in _as_list(uc_img_intel.get("view_panel_summary"))[:24]
+            if isinstance(vr, dict)
+        ]
+        if panel_rows:
+            s2_tables.append(
+                PlaybookTable(
+                    title="Multi-View Image Panel Coverage",
+                    columns=["Image", "Panel #", "Panel Label", "Status", "Direct Observation / Note"],
+                    rows=panel_rows,
+                )
+            )
+        vis_st = str(uc_img_intel.get("vision_status") or "").upper()
+        if vis_st in ("VISION_UNAVAILABLE", "PROCESSING_FAILED", "PARTIAL"):
+            s2_warnings.append(
+                f"Image intelligence status is {vis_st} "
+                f"(succeeded={uc_img_intel.get('views_succeeded', 0)}/{uc_img_intel.get('views_detected', 0)} views); "
+                "visual verification is incomplete."
+            )
 
     seen_attr_sigs: set[str] = {
         f"{nk}:{_norm_attr(str(val))}" for nk, (val, _) in normalized_custom.items()
@@ -531,7 +580,7 @@ def _build_sections(
         s2_items.append(PlaybookItem(label=lbl, value=val, provenance=prov, claim_type=PlaybookClaimType.FACT))
     if pp.get("ingredients_and_materials"):
         lbl, val, prov = _extract_provenance_value(pp.get("ingredients_and_materials"))
-        s2_items.append(PlaybookItem(label=lbl, value=val, provenance=prov, claim_type=PlaybookClaimType.FACT))
+        s2_items.append(PlaybookItem(label=lbl, value=val, provenance=prov, claim_type=_field_claim_type("ingredients_or_materials")))
     for mis in _as_list(pp_profile.get("missing_information"))[:6]:
         limitations.append(f"Product profile missing: {mis}")
     s2 = PlaybookSection(
@@ -542,6 +591,8 @@ def _build_sections(
         summary="Structured product identity, ingredients/materials, and expansion readiness profile.",
         source_agents=["product_profiler"] if "product_profiler" in avail else [],
         items=s2_items,
+        tables=s2_tables,
+        warnings=s2_warnings,
         missing_data_notes=[] if "product_profiler" in avail else ["Product Profiler output unavailable; showing intake record only."],
     )
 
@@ -553,11 +604,20 @@ def _build_sections(
         rows = []
         for r in recs:
             rd = _as_dict(r)
+            suit_str = (
+                _fmt_score(rd.get("overall_suitability_score"))
+                if rd.get("overall_suitability_score") is not None
+                else (
+                    f"{rd.get('external_suitability_score')} (Prelim External)"
+                    if rd.get("external_suitability_score") is not None
+                    else "Unavailable"
+                )
+            )
             rows.append([
                 _str(rd.get("rank")),
                 _str(rd.get("location")),
                 ", ".join(_as_list(rd.get("suggested_cities"))) or "Market-level",
-                _fmt_score(rd.get("overall_suitability_score")),
+                suit_str,
                 _fmt_score(rd.get("evidence_coverage")),
                 _str(rd.get("confidence")),
                 _str(rd.get("why_selected")),
@@ -1016,14 +1076,20 @@ def _build_sections(
                 ],
             )
         )
+    fin_is_illustrative = bool(uc_comm.get("is_illustrative") or comm_fin.get("is_illustrative"))
+    fin_claim_type = PlaybookClaimType.ILLUSTRATIVE_SCENARIO if fin_is_illustrative else PlaybookClaimType.FACT
+    fin_prov_label = "ILLUSTRATIVE_SAMPLE_VALUE" if fin_is_illustrative else "DOCUMENT_VERIFIED"
+    fin_tag = " [ILLUSTRATIVE SAMPLE — NOT VERIFIED]" if fin_is_illustrative else ""
+
     prof = _as_dict(bg.get("profitability_metrics"))
     if prof:
         if prof.get("available"):
             s10_items.append(
                 PlaybookItem(
-                    label="Unit Profitability",
-                    value=f"Selling: {prof.get('currency')} {prof.get('selling_price')}, COGS: {prof.get('total_unit_cogs')}, Gross Margin: {prof.get('gross_margin_pct')}%",
-                    claim_type=PlaybookClaimType.FACT,
+                    label="Unit Profitability" + (" (Illustrative Ex-Factory)" if fin_is_illustrative else ""),
+                    value=f"Selling: {prof.get('currency')} {prof.get('selling_price')}, COGS: {prof.get('total_unit_cogs')}, Gross Margin: {prof.get('gross_margin_pct')}%{fin_tag}",
+                    claim_type=fin_claim_type,
+                    provenance=fin_prov_label,
                 )
             )
         else:
@@ -1035,8 +1101,9 @@ def _build_sections(
             s10_items.append(
                 PlaybookItem(
                     label="Break-Even Quantity",
-                    value=f"{be.get('break_even_quantity')} units (Fixed costs: {be.get('currency')} {be.get('fixed_costs')})",
-                    claim_type=PlaybookClaimType.FACT,
+                    value=f"{be.get('break_even_quantity')} units (Fixed costs: {be.get('currency')} {be.get('fixed_costs')}){fin_tag}",
+                    claim_type=fin_claim_type,
+                    provenance=fin_prov_label,
                 )
             )
         else:
@@ -1047,17 +1114,19 @@ def _build_sections(
         if landed.get("domestic_wholesale_spread") is not None:
             s10_items.append(
                 PlaybookItem(
-                    label="Domestic Wholesale Spread (Verified Ex-Factory Arithmetic)",
-                    value=f"{src_c} {landed.get('domestic_wholesale_spread')} ({landed.get('domestic_wholesale_margin_pct')}% vs Wholesale {src_c} {landed.get('wholesale_reference_price')})",
-                    claim_type=PlaybookClaimType.FACT,
+                    label="Domestic Wholesale Spread (" + ("Illustrative Ex-Factory" if fin_is_illustrative else "Ex-Factory Arithmetic") + ")",
+                    value=f"{src_c} {landed.get('domestic_wholesale_spread')} ({landed.get('domestic_wholesale_margin_pct')}% vs Wholesale {src_c} {landed.get('wholesale_reference_price')}){fin_tag}",
+                    claim_type=fin_claim_type,
+                    provenance=fin_prov_label,
                 )
             )
         if landed.get("domestic_retail_spread") is not None:
             s10_items.append(
                 PlaybookItem(
-                    label="Domestic Retail Gross Spread (Ex-Factory List)",
-                    value=f"{src_c} {landed.get('domestic_retail_spread')} ({landed.get('domestic_retail_gross_margin_pct')}% vs Retail {src_c} {landed.get('retail_reference_price')}) — NOT export net profit margin",
-                    claim_type=PlaybookClaimType.FACT,
+                    label="Domestic Retail Gross Spread (" + ("Illustrative" if fin_is_illustrative else "Ex-Factory List") + ")",
+                    value=f"{src_c} {landed.get('domestic_retail_spread')} ({landed.get('domestic_retail_gross_margin_pct')}% vs Retail {src_c} {landed.get('retail_reference_price')}) — NOT export net profit margin{fin_tag}",
+                    claim_type=fin_claim_type,
+                    provenance=fin_prov_label,
                 )
             )
         s10_items.append(
@@ -1396,10 +1465,11 @@ def _build_sections(
         em = _as_dict(ap.get("execution"))
         prov_rows.append([
             ag,
-            _str(ep.get("execution_mode") or em.get("execution_mode"), "UNKNOWN"),
-            _str(ep.get("llm_provider"), "None"),
+            _str(ep.get("final_execution_mode") or ep.get("provenance_status") or ep.get("execution_mode") or em.get("execution_mode"), "UNKNOWN"),
+            f"{_str(ep.get('actual_provider_used') or ep.get('llm_provider'), 'None')}{(' / ' + _str(ep.get('actual_model') or ep.get('llm_model'))) if (ep.get('actual_model') or ep.get('llm_model')) else ''}"
+            f"{(' (attempts=' + str(ep.get('attempt_count')) + ')') if ep.get('attempt_count') else ''}",
             _str(ep.get("source_quality"), "N/A"),
-            _str(ep.get("recommendation_reliability") or ap.get("confidence"), "N/A"),
+            f"{_str(ep.get('recommendation_reliability') or ap.get('confidence'), 'N/A')} [{_str(ep.get('validation_status'), 'PASSED')}]",
         ])
     if prov_rows:
         s16_tables.append(
@@ -1519,10 +1589,206 @@ def _serialize_playbook(
         executive_metrics=data.get("executive_metrics", {}),
         agent_provenance=data.get("agent_provenance", {}),
         source_quality_summary=data.get("source_quality_summary", {}),
+        quality_gate=data.get("quality_gate", {}),
         sections=[PlaybookSection(**s) for s in data.get("sections", [])],
         citations=[PlaybookCitationItem(**c) for c in data.get("citations", [])],
         limitations=data.get("limitations", []),
     )
+
+
+def _evaluate_report_quality_gate(
+    *,
+    job: PipelineJob,
+    target_loc: Optional[str],
+    available_agents: List[str],
+    missing_agents: List[str],
+    missing_sections: List[str],
+    unified_context: Dict[str, Any],
+    agent_prov_map: Dict[str, Any],
+    source_quality_summary: Dict[str, Any],
+    citations: List[PlaybookCitationItem],
+    outputs: Dict[str, Dict[str, Any]],
+    human_review_reasons: List[str],
+) -> Dict[str, Any]:
+    """Run 13-point Quality Gate so a report never claims COMPLETE when key dependencies fail."""
+    from .geography_service import infer_target_country
+
+    checks: List[Dict[str, Any]] = []
+    blocking_reasons: List[str] = []
+    limiting_reasons: List[str] = []
+    review_flags: List[str] = []
+
+    def _rec_check(key: str, passed: bool, detail: str, *, severity: str = "LIMITATION") -> None:
+        checks.append({"check": key, "passed": passed, "severity": severity, "detail": detail})
+        if not passed:
+            if severity == "BLOCKER":
+                blocking_reasons.append(detail)
+            elif severity == "REVIEW":
+                review_flags.append(detail)
+            else:
+                limiting_reasons.append(detail)
+
+    # 1. Pipeline execution status
+    _rec_check(
+        "pipeline_completed",
+        job.status == JobStatus.COMPLETED,
+        f"Pipeline job status is {job.status.value}.",
+        severity="PARTIAL" if job.status != JobStatus.COMPLETED else "INFO",
+    )
+    # 2. All 10 agents present
+    _rec_check(
+        "all_10_agents_present",
+        len(missing_agents) == 0 and len(available_agents) >= 10,
+        f"Missing agent outputs: {', '.join(missing_agents)}." if missing_agents else "All 10 business-analysis agents completed.",
+        severity="PARTIAL" if missing_agents else "INFO",
+    )
+    # 3. Required sections present
+    _rec_check(
+        "all_sections_populated",
+        len(missing_sections) == 0,
+        f"Unavailable sections: {', '.join(missing_sections)}." if missing_sections else "All 17 sections populated.",
+        severity="PARTIAL" if missing_sections else "INFO",
+    )
+
+    # 4. Strategy B target-country integrity & Strategy A non-contamination check
+    job_meta = _as_dict(job.pipeline_metadata)
+    strategy = getattr(job, "expansion_strategy", None) or job_meta.get("expansion_strategy") or "DISCOVER_BEST_MARKETS"
+    uc_targets = _as_list(unified_context.get("target_locations"))
+    target_ok = True
+    target_detail = f"Strategy={strategy}, Target={target_loc or 'Discovery'}"
+    if strategy == "MANDATORY_TARGET_LOCATION":
+        expected_c = None
+        for t in uc_targets:
+            if isinstance(t, dict) and (t.get("country") or t.get("state")):
+                expected_c = infer_target_country(t.get("country") or t.get("state"), explicit_country=t.get("country"), default="")
+                break
+        if expected_c and target_loc:
+            actual_c = infer_target_country(target_loc, default="")
+            if actual_c and actual_c.lower() != expected_c.lower():
+                target_ok = False
+                target_detail = f"Strategy B target mismatch: mandatory country '{expected_c}' contradicted resolved target '{target_loc}' ({actual_c})."
+    _rec_check("strategy_target_consistency", target_ok, target_detail, severity="BLOCKER" if not target_ok else "INFO")
+
+    # 5. Uploaded product image vision coverage
+    img_intel = _as_dict(unified_context.get("image_intelligence"))
+    img_cnt = int(img_intel.get("uploaded_images_count") or 0)
+    views_det = int(img_intel.get("views_detected") or 0)
+    views_ok = int(img_intel.get("views_succeeded") or 0)
+    vis_status = str(img_intel.get("vision_status") or "NO_IMAGES").upper()
+    if img_cnt > 0 and views_ok == 0:
+        _rec_check(
+            "image_vision_coverage",
+            False,
+            f"Uploaded image analysis unavailable ({vis_status}: {views_ok}/{views_det or img_cnt} views analyzed).",
+            severity="PARTIAL",
+        )
+    elif img_cnt > 0 and views_ok < views_det:
+        _rec_check(
+            "image_vision_coverage",
+            False,
+            f"Partial image coverage ({views_ok}/{views_det} views analyzed; status={vis_status}).",
+            severity="LIMITATION",
+        )
+    else:
+        _rec_check("image_vision_coverage", True, f"Image status: {vis_status} ({views_ok}/{views_det} views).")
+
+    # 6. Majority LLM vs Deterministic Fallback balance
+    fb_cnt = int(source_quality_summary.get("fallback_agents_count") or 0)
+    llm_cnt = int(source_quality_summary.get("llm_generated_agents") or 0)
+    _rec_check(
+        "live_ai_agent_ratio",
+        fb_cnt < 5,
+        f"Majority deterministic fallback active ({fb_cnt} fallback agents, {llm_cnt} live AI agents)." if fb_cnt >= 5 else f"LLM={llm_cnt}, Fallback={fb_cnt}.",
+        severity="LIMITATION" if fb_cnt >= 5 else "INFO",
+    )
+
+    # 7. External/KB Source quality gate (never mark HIGH if High+Med == 0)
+    cit_tot = len(citations)
+    hq = int(source_quality_summary.get("high_quality") or 0)
+    mq = int(source_quality_summary.get("medium_quality") or 0)
+    lq = int(source_quality_summary.get("low_quality") or 0)
+    uv = int(source_quality_summary.get("unverified") or 0)
+    _rec_check(
+        "evidence_source_quality",
+        not (cit_tot > 0 and hq == 0 and mq == 0 and (lq + uv) > 0),
+        f"All {cit_tot} citation(s) are Low-quality ({lq}) or Unverified ({uv}); zero High/Medium authoritative sources." if (cit_tot > 0 and hq == 0 and mq == 0) else f"Citations={cit_tot} (High={hq}, Med={mq}).",
+        severity="REVIEW" if (cit_tot > 0 and hq == 0 and mq == 0) else "INFO",
+    )
+
+    # 8. Unresolved contradictions check
+    contradictions = _as_list(unified_context.get("contradictions"))
+    _rec_check(
+        "no_unresolved_contradictions",
+        len(contradictions) == 0,
+        f"{len(contradictions)} unresolved product contradiction(s) require confirmation." if contradictions else "No unresolved context contradictions.",
+        severity="REVIEW" if contradictions else "INFO",
+    )
+
+    # 9. Illustrative unverified financials disclosure check
+    comm_fin = _as_dict(unified_context.get("commercial_financials"))
+    fin_illus = bool(comm_fin.get("is_illustrative"))
+    _rec_check(
+        "commercial_financials_verified",
+        not fin_illus,
+        "Commercial costs and selling prices are labelled ILLUSTRATIVE SAMPLE VALUES (not audited records)." if fin_illus else "Commercial financials verified or not illustrative.",
+        severity="LIMITATION" if fin_illus else "INFO",
+    )
+
+    # 10. Document extraction completeness check
+    doc_manifests = _as_list(unified_context.get("extraction_manifest"))
+    partial_docs = [m.get("original_filename") for m in doc_manifests if isinstance(m, dict) and m.get("processing_status") in ("PARTIAL", "FAILED")]
+    _rec_check(
+        "document_extraction_complete",
+        len(partial_docs) == 0,
+        f"Incomplete document extraction on: {', '.join(str(x) for x in partial_docs)}." if partial_docs else "Uploaded documents processed cleanly.",
+        severity="LIMITATION" if partial_docs else "INFO",
+    )
+
+    # 11. Publication date fabrication guard
+    fab_dates = sum(1 for c in citations if c.publication_date and c.retrieved_at and c.publication_date == c.retrieved_at)
+    _rec_check(
+        "publication_dates_not_fabricated",
+        fab_dates == 0,
+        f"{fab_dates} citation(s) matched retrieved_at instead of true publication date." if fab_dates else "Publication dates preserve true metadata or None.",
+        severity="LIMITATION" if fab_dates else "INFO",
+    )
+
+    # 12. Compliance sign-off & claims screening
+    _rec_check(
+        "compliance_verified_signoff",
+        "compliance_validator" in outputs,
+        "Compliance Validator present." if "compliance_validator" in outputs else "Compliance Validator missing.",
+        severity="PARTIAL" if "compliance_validator" not in outputs else "INFO",
+    )
+
+    # 13. Determine honest completion status
+    has_partial_failure = any(c["severity"] == "PARTIAL" and not c["passed"] for c in checks)
+    has_blocker = any(c["severity"] == "BLOCKER" and not c["passed"] for c in checks)
+    has_review = any(c["severity"] == "REVIEW" and not c["passed"] for c in checks)
+    has_limitation = any(c["severity"] == "LIMITATION" and not c["passed"] for c in checks)
+
+    if has_blocker:
+        final_status = "BLOCKED"
+    elif job.status != JobStatus.COMPLETED or missing_agents or missing_sections or (img_cnt > 0 and views_ok == 0):
+        final_status = "PARTIAL"
+    elif has_limitation and has_review:
+        final_status = "REVIEW_REQUIRED"
+    elif has_limitation:
+        final_status = "COMPLETE_WITH_LIMITATIONS"
+    elif has_review:
+        final_status = "REVIEW_REQUIRED"
+    else:
+        final_status = "COMPLETE"
+
+    all_notes = list(dict.fromkeys(blocking_reasons + review_flags + limiting_reasons))
+    return {
+        "completion_status": final_status,
+        "checks": checks,
+        "passed_count": sum(1 for c in checks if c["passed"]),
+        "total_checks": len(checks),
+        "human_review_required": bool(human_review_reasons or has_review or has_blocker),
+        "blocking_or_limiting_reasons": all_notes,
+    }
 
 
 def generate_playbook_for_job(
@@ -1600,19 +1866,25 @@ def generate_playbook_for_job(
     sections, missing_sections, human_review_reasons, exec_metrics = _build_sections(
         product, job, outputs, citations, unified_context=unified_context
     )
-
-    is_complete = (
-        job.status == JobStatus.COMPLETED
-        and len(missing_agents) == 0
-        and len(missing_sections) == 0
-    )
-    completion_status = (
-        PlaybookCompletionStatus.COMPLETE if is_complete else PlaybookCompletionStatus.PARTIAL
-    )
     target_loc = _resolve_target_location(job, outputs)
+
+    quality_gate = _evaluate_report_quality_gate(
+        job=job,
+        target_loc=target_loc,
+        available_agents=available_agents,
+        missing_agents=missing_agents,
+        missing_sections=missing_sections,
+        unified_context=unified_context,
+        agent_prov_map=agent_prov_map,
+        source_quality_summary=source_quality_summary,
+        citations=citations,
+        outputs=outputs,
+        human_review_reasons=human_review_reasons,
+    )
+    completion_status = PlaybookCompletionStatus(quality_gate["completion_status"])
     title = f"{product.name} — Expansion Playbook" + (f" ({target_loc})" if target_loc else "")
 
-    limitations: List[str] = []
+    limitations: List[str] = list(quality_gate.get("blocking_or_limiting_reasons") or [])
     if missing_agents:
         limitations.append(f"Partial pipeline data: missing agent outputs for {', '.join(missing_agents)}.")
     if not citations:
@@ -1625,16 +1897,18 @@ def generate_playbook_for_job(
         limitations.append(
             "Some attached external citations are commercial, social, or low-quality snippets requiring independent verification."
         )
+    limitations = list(dict.fromkeys(limitations))
 
     payload = {
         "run_display_name": run_display_name,
         "available_agents": available_agents,
         "missing_agents": missing_agents,
-        "human_review_required": bool(human_review_reasons),
+        "human_review_required": bool(human_review_reasons or quality_gate.get("human_review_required")),
         "human_review_reasons": human_review_reasons,
         "executive_metrics": exec_metrics,
         "agent_provenance": agent_prov_map,
         "source_quality_summary": source_quality_summary,
+        "quality_gate": quality_gate,
         "sections": [s.model_dump(mode="json") for s in sections],
         "citations": [c.model_dump(mode="json") for c in citations],
         "limitations": limitations,

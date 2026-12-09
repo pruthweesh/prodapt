@@ -53,6 +53,21 @@ describe('StatusBadge', () => {
     expect(screen.getByText('UNKNOWN')).toBeInTheDocument()
   })
 
+  it('renders LIVE_LLM and CACHED_LLM with distinct labels and colors', () => {
+    render(
+      <div>
+        <StatusBadge value="LIVE_LLM" />
+        <StatusBadge value="CACHED_LLM" />
+      </div>,
+    )
+    const liveBadge = screen.getByText('LIVE LLM')
+    const cachedBadge = screen.getByText('CACHED LLM')
+    expect(liveBadge).toBeInTheDocument()
+    expect(cachedBadge).toBeInTheDocument()
+    expect(liveBadge.className).toContain('E8F5EF')
+    expect(cachedBadge.className).toContain('cyan')
+  })
+
   it('applies custom className', () => {
     const { container } = render(<StatusBadge value="COMPLETED" className="custom-class" />)
     expect(container.firstChild.className).toContain('custom-class')

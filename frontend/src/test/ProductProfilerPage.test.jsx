@@ -126,4 +126,61 @@ describe('ProductProfilerPage', () => {
       expect(screen.getByText(/Run Product Profiler/i)).toBeInTheDocument()
     })
   })
+
+  it('snapshots live FileList before clearing input.value for images and documents (including .pptx) and rejects 0-byte files', async () => {
+    renderPage()
+
+    // Simulate Chromium live FileList that empties when input.value is cleared
+    const imageLabel = screen.getByText(/^Add Images$/i).closest('label')
+    const imageInput = imageLabel.querySelector('input[type="file"]')
+    const docLabel = screen.getByText(/^Upload Documents$/i).closest('label')
+    const docInput = docLabel.querySelector('input[type="file"]')
+
+    const imgFile = new File(['png-bytes'], 'front.png', { type: 'image/png' })
+    const liveImageList = [imgFile]
+    let imgVal = 'C:\\fakepath\\front.png'
+    Object.defineProperty(imageInput, 'files', { configurable: true, get: () => liveImageList })
+    Object.defineProperty(imageInput, 'value', {
+      configurable: true,
+      get: () => imgVal,
+      set: (v) => {
+        imgVal = v
+        if (v === '') liveImageList.length = 0
+      },
+    })
+    fireEvent.change(imageInput)
+
+    await waitFor(() => {
+      expect(screen.getByText('front.png')).toBeInTheDocument()
+    })
+
+    const pptxFile = new File(['pptx-bytes'], 'deck.pptx', {
+      type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    })
+    const liveDocList = [pptxFile]
+    let docVal = 'C:\\fakepath\\deck.pptx'
+    Object.defineProperty(docInput, 'files', { configurable: true, get: () => liveDocList })
+    Object.defineProperty(docInput, 'value', {
+      configurable: true,
+      get: () => docVal,
+      set: (v) => {
+        docVal = v
+        if (v === '') liveDocList.length = 0
+      },
+    })
+    fireEvent.change(docInput)
+
+    await waitFor(() => {
+      expect(screen.getByText(/deck\.pptx \(Queued\)/i)).toBeInTheDocument()
+    })
+
+    // 0-byte file reports explicit validation error in Document/Image cards
+    const emptyPdf = new File([], 'empty.pdf', { type: 'application/pdf' })
+    Object.defineProperty(docInput, 'files', { configurable: true, get: () => [emptyPdf] })
+    fireEvent.change(docInput)
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/empty\.pdf.*empty \(0 bytes\)/i).length).toBeGreaterThanOrEqual(1)
+    })
+  })
 })

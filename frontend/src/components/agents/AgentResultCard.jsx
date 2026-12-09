@@ -330,6 +330,9 @@ export function AgentResultCard({ record }) {
   const provenance =
     outputData?.execution_provenance || outputData?.execution?.execution_provenance || null
   const rawExecMode = provenance?.execution_mode || outputData?.execution?.execution_mode || null
+  const execBadgeValue = provenance?.final_execution_mode || rawExecMode
+  const actualProvider = provenance?.actual_provider_used || provenance?.llm_provider || null
+  const actualModel = provenance?.actual_model || provenance?.llm_model || null
   const humanReview =
     outputData?.human_validation_requirements ||
     outputData?.human_review_requirements ||
@@ -385,9 +388,9 @@ export function AgentResultCard({ record }) {
             {(record.confidence || outputData?.confidence) && (
               <StatusBadge value={record.confidence || outputData?.confidence} />
             )}
-            {rawExecMode && (
+            {execBadgeValue && (
               <span className="inline-flex items-center gap-1">
-                <StatusBadge value={rawExecMode} />
+                <StatusBadge value={execBadgeValue} />
                 {METRIC_INFO_COPY.executionMode && (
                   <InfoPopover {...METRIC_INFO_COPY.executionMode} label="Execution mode" />
                 )}
@@ -397,14 +400,41 @@ export function AgentResultCard({ record }) {
           {spec.description && (
             <p className="mt-1 text-xs text-slate-500">{spec.description}</p>
           )}
-          {provenance?.llm_provider && provenance?.llm_succeeded && (
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              Model: {provenance.llm_provider}
-              {provenance.llm_model ? ` (${provenance.llm_model})` : ''}
-              {provenance.recommendation_reliability
-                ? ` · Reliability: ${provenance.recommendation_reliability}`
-                : ''}
-            </p>
+          {(actualProvider || provenance?.primary_provider || provenance?.response_status) && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+              {provenance?.primary_provider && (
+                <span>Primary: {provenance.primary_provider}</span>
+              )}
+              {actualProvider && provenance?.llm_succeeded && (
+                <span>
+                  Used: {actualProvider}
+                  {actualModel ? ` (${actualModel})` : ''}
+                </span>
+              )}
+              {Number(provenance?.attempt_count || 0) > 0 && (
+                <span>Attempts: {provenance.attempt_count}</span>
+              )}
+              {(provenance?.total_token_usage || provenance?.request_token_estimate) && (
+                <span>
+                  Tokens: {provenance.total_token_usage || `~${provenance.request_token_estimate} est`}
+                </span>
+              )}
+              {provenance?.response_status && (
+                <span>Status: {provenance.response_status}</span>
+              )}
+              {provenance?.validation_status && (
+                <span>Validation: {provenance.validation_status}</span>
+              )}
+              {provenance?.recommendation_reliability && (
+                <span>Reliability: {provenance.recommendation_reliability}</span>
+              )}
+              {provenance?.retry_reason && (
+                <span className="text-amber-700">Retry: {provenance.retry_reason}</span>
+              )}
+              {provenance?.fallback_reason && (
+                <span className="text-amber-700">Fallback: {provenance.fallback_reason}</span>
+              )}
+            </div>
           )}
         </div>
         <div className="text-[11px] text-slate-400">

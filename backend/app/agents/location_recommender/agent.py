@@ -153,21 +153,38 @@ def _build_seven_dimensions(
     dims: List[DimensionAssessment] = []
     for dim_key, label, keywords in _STRATEGY_A_DIMENSIONS:
         matched_snippets: List[str] = []
+        non_vendor_hits = 0
         for s in ext_sources or []:
             if not isinstance(s, dict):
                 continue
             blob = f"{s.get('title') or ''} {s.get('relevant_claim') or ''} {s.get('snippet') or ''}"
             if any(kw in blob.lower() for kw in keywords):
                 matched_snippets.append(_clean_ext_claim(s.get("relevant_claim") or s.get("title") or "", 130))
+                auth_cat = str(s.get("authority_category") or s.get("source_type") or "").upper()
+                url_low = str(s.get("url") or "").lower()
+                is_vendor_ad = auth_cat in ("COMMERCIAL_INFORMATION", "SOCIAL_MEDIA") or any(
+                    dom in url_low
+                    for dom in ("made-in-china", "alibaba", "tradeindia", "indiamart", "exportersindia", "accio", "amazon", "flipkart")
+                )
+                if not is_vendor_ad:
+                    non_vendor_hits += 1
         hit_count = sum(1 for kw in keywords if kw in corpus_low)
         if matched_snippets or hit_count >= 2:
-            status = "SUPPORTED" if (len(kb_chunks or []) > 0 or len(matched_snippets) >= 2) else "PARTIAL"
-            summary = (
-                matched_snippets[0]
-                if matched_snippets
-                else f"External/KB evidence references {', '.join(kw for kw in keywords if kw in corpus_low)[:3]} for {location}."
-            )
-            gaps = None if status == "SUPPORTED" else f"Requires deeper local buyer/channel verification in {cand_country}."
+            # Supplier/vendor listings NEVER independently prove customer demand!
+            if dim_key == "market_demand" and len(kb_chunks or []) == 0 and non_vendor_hits == 0:
+                status = "PARTIAL" if matched_snippets else "NOT_VERIFIED"
+                summary = (
+                    f"Comparable vendor listings observed, NOT verified consumer demand for {location} ({cand_country})."
+                )
+                gaps = f"Direct buyer demand/consumption data unverified in {cand_country} (supplier listings excluded as proof of demand)."
+            else:
+                status = "SUPPORTED" if (len(kb_chunks or []) > 0 or (len(matched_snippets) >= 2 and non_vendor_hits >= 1)) else "PARTIAL"
+                summary = (
+                    matched_snippets[0]
+                    if matched_snippets
+                    else f"External/KB evidence references {', '.join(kw for kw in keywords if kw in corpus_low)[:3]} for {location}."
+                )
+                gaps = None if status == "SUPPORTED" else f"Requires deeper local buyer/channel verification in {cand_country}."
         else:
             status = "PARTIAL" if (dim_key == "regulatory_suitability" and reg_summary) else "NOT_VERIFIED"
             if dim_key == "regulatory_suitability" and reg_summary:
@@ -455,6 +472,7 @@ def run_location_recommender(
 
     preferred_names = [s.strip() for s in (payload.target_states or []) if s and s.strip()]
     mandatory_names: List[str] = []
+    mandatory_countries: List[str] = []
     for loc in payload.selected_locations or []:
         if isinstance(loc, dict):
             st = (
@@ -462,14 +480,32 @@ def run_location_recommender(
                 or (loc.get("city") or "").strip()
                 or (loc.get("country") or "").strip()
             )
+            c_raw = (loc.get("country") or "").strip()
             if st:
                 if is_mandatory_strategy and loc.get("is_mandatory"):
                     mandatory_names.append(st)
+                    if c_raw:
+                        mandatory_countries.append(infer_target_country(c_raw, explicit_country=c_raw))
                 elif not loc.get("is_mandatory") and st not in preferred_names:
                     preferred_names.append(st)
 
     if is_mandatory_strategy and not mandatory_names and preferred_names:
         mandatory_names = [preferred_names[0]]
+
+    if is_mandatory_strategy and not mandatory_names:
+        raise AgentValidationError(
+            "Strategy B (MANDATORY_TARGET_LOCATION) requires a mandatory target location."
+        )
+
+    # Validate Strategy B mandatory location does not contradict its explicit country (e.g. England when India required)
+    if is_mandatory_strategy and mandatory_countries:
+        expected_c = mandatory_countries[0]
+        resolved_mand_c = infer_target_country(mandatory_names[0], state=mandatory_names[0], default="")
+        if resolved_mand_c and resolved_mand_c.lower() != expected_c.lower():
+            raise AgentValidationError(
+                f"Mandatory target location '{mandatory_names[0]}' resolves to '{resolved_mand_c}', "
+                f"contradicting selected target country '{expected_c}'."
+            )
 
     # If origin is non-India OR currency is non-INR (e.g. CNY, USD, EUR) without India domestic intent,
     # ensure Strategy A evaluates international country markets rather than falling back to Indian states.
@@ -484,10 +520,25 @@ def run_location_recommender(
     ):
         eff_objective = "International market expansion and export discovery"
 
+    # Prevent leftover Indian-state presets from hijacking Strategy A for non-Indian origin/currency products
+    # unless the user explicitly asked for Indian states in expansion_objective.
+    wants_domestic_only = any(
+        kw in eff_objective.lower() for kw in ("pan-india", "within india", "domestic india", "indian states")
+    )
+    if (
+        not is_mandatory_strategy
+        and preferred_names
+        and not wants_domestic_only
+        and ((origin_country and origin_country.lower() != "india") or (prod_currency and prod_currency not in ("", "INR")))
+    ):
+        indian_lut = {s.strip().lower() for s in settings.SUPPORTED_EXPANSION_STATES}
+        if all(p.lower() in indian_lut for p in preferred_names):
+            preferred_names = []
+
     candidate_input = (
         mandatory_names
         if is_mandatory_strategy and mandatory_names
-        else (preferred_names if not (effective_strategy == "DISCOVER_BEST_MARKETS" and not payload.target_states) else None)
+        else (preferred_names if preferred_names else None)
     )
     use_flexible = payload.flexible_geography or bool(payload.expansion_strategy)
     excluded_all = list(payload.excluded_locations or [])
@@ -711,6 +762,7 @@ def run_location_recommender(
                     country=cand_country,
                     product_profile=payload.product_profile,
                     warnings=warnings,
+                    max_external_results=2,
                 )
                 merged_prelim_ext = merge_external_research_notes(merged_prelim_ext, ext_meta)
                 llm_syn, fb_reason = invoke_agent_llm(
@@ -739,6 +791,28 @@ def run_location_recommender(
                 )
                 lat_v, lon_v = _lookup_coordinates(scored.location, cand_country)
                 item_lims = list((ext_meta or {}).get("evidence_limitations") or [])[:4]
+                sup_dims_cnt = sum(1 for d in market_dims if d.status == "SUPPORTED")
+                part_dims_cnt = sum(1 for d in market_dims if d.status == "PARTIAL")
+                hq_sources = sum(
+                    1
+                    for s in ext_src_list
+                    if isinstance(s, dict) and s.get("quality_label") in ("HIGH", "MEDIUM")
+                )
+                ext_prelim_score: Optional[float] = (
+                    round(
+                        min(
+                            68.0,
+                            22.0
+                            + (sup_dims_cnt * 7.5)
+                            + (part_dims_cnt * 3.0)
+                            + min(12.0, hq_sources * 3.0 + len(ext_src_list) * 1.2),
+                        ),
+                        1,
+                    )
+                    if ext_src_list
+                    else None
+                )
+                score_basis = "PRELIMINARY_EXTERNAL_RESEARCH" if ext_prelim_score is not None else "INSUFFICIENT_EVIDENCE"
                 if llm_syn is not None:
                     any_llm_used = True
                     sel_type, is_mand = _sel_meta(scored.location)
@@ -752,7 +826,9 @@ def run_location_recommender(
                             longitude=lon_v,
                             rank=rank_idx,
                             overall_suitability_score=None,
-                            evidence_coverage=0.0,
+                            external_suitability_score=ext_prelim_score,
+                            scoring_basis=score_basis,
+                            evidence_coverage=round(min(0.65, len(ext_src_list) * 0.12), 2) if ext_src_list else 0.0,
                             confidence=EvidenceConfidence.LOW if ext_src_list else EvidenceConfidence.INSUFFICIENT,
                             criterion_scores=scored.criterion_scores,
                             market_dimensions=market_dims,
@@ -796,7 +872,9 @@ def run_location_recommender(
                             longitude=lon_v,
                             rank=rank_idx,
                             overall_suitability_score=None,
-                            evidence_coverage=0.0,
+                            external_suitability_score=ext_prelim_score,
+                            scoring_basis=score_basis,
+                            evidence_coverage=round(min(0.65, len(ext_src_list) * 0.12), 2) if ext_src_list else 0.0,
                             confidence=EvidenceConfidence.LOW if ext_src_list else EvidenceConfidence.INSUFFICIENT,
                             criterion_scores=scored.criterion_scores,
                             market_dimensions=market_dims,
@@ -831,10 +909,12 @@ def run_location_recommender(
                 sup_dims = sum(1 for d in item.market_dimensions if d.status == "SUPPORTED")
                 part_dims = sum(1 for d in item.market_dimensions if d.status == "PARTIAL")
                 ev_hits = sum(d.evidence_count for d in item.market_dimensions)
+                ext_sc = float(item.external_suitability_score or 0.0)
                 return (
                     0 if item.is_mandatory else 1,
                     -sup_dims,
                     -part_dims,
+                    -ext_sc,
                     -ev_hits,
                     -len(item.supporting_findings),
                 )

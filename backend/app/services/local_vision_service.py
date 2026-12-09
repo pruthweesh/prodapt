@@ -786,10 +786,11 @@ def analyze_image_with_local_ollama(
             except Exception:
                 pass
         prompt = (
-            f"Analyze view '{v['view_label']}' of {len(views)} "
+            f"Analyze panel/view '{v['view_label']}' of {len(views)} "
             f"(file: {original_filename}, role: {role_or_category}, {v['crop_width']}x{v['crop_height']}). "
-            "Report only directly visible shape, material look, texture, colours, motifs, defects, and text; "
-            "list non-visual properties (weight, dimensions, cost, material purity) in unknown_unverifiable_from_image."
+            "Read any printed panel header/title or label text into readable_text first. "
+            "Then report only directly visible shape, material appearance, texture, colours, motifs, defects, and packaging; "
+            "put non-visual properties (exact weight, mm dimensions, cost, mineral purity, quarry/origin) in unknown_unverifiable_from_image."
         )
         try:
             obs = _call_ollama_vision_single(
@@ -821,10 +822,16 @@ def analyze_image_with_local_ollama(
         if was_cached:
             cached_count += 1
         if obs is not None:
+            obs_dict = obs.model_dump(mode="json")
+            hdr_txt = str(obs_dict.get("readable_text") or "").strip()
+            eff_label = hdr_txt[:60] if (hdr_txt and re.match(r"^\d{1,2}\.\s*[A-Za-z]", hdr_txt)) else v["view_label"]
             view_results.append(
                 {
                     "view_index": v["view_index"],
+                    "panel_index": v["view_index"],
                     "view_label": v["view_label"],
+                    "panel_label": eff_label,
+                    "detected_header": hdr_txt or None,
                     "bbox": v["bbox"],
                     "crop_width": v.get("crop_width"),
                     "crop_height": v.get("crop_height"),
@@ -832,7 +839,7 @@ def analyze_image_with_local_ollama(
                     "dhash": v.get("dhash"),
                     "status": "ANALYZED",
                     "cached": was_cached,
-                    "observation": obs.model_dump(mode="json"),
+                    "observation": obs_dict,
                     "error": None,
                 }
             )
@@ -841,7 +848,10 @@ def analyze_image_with_local_ollama(
             view_results.append(
                 {
                     "view_index": v["view_index"],
+                    "panel_index": v["view_index"],
                     "view_label": v["view_label"],
+                    "panel_label": v["view_label"],
+                    "detected_header": None,
                     "bbox": v["bbox"],
                     "crop_width": v.get("crop_width"),
                     "crop_height": v.get("crop_height"),
@@ -865,9 +875,15 @@ def analyze_image_with_local_ollama(
             if obs is not None:
                 if was_cached:
                     cached_count += 1
+                obs_dict = obs.model_dump(mode="json")
+                hdr_txt = str(obs_dict.get("readable_text") or "").strip()
+                eff_label = hdr_txt[:60] if (hdr_txt and re.match(r"^\d{1,2}\.\s*[A-Za-z]", hdr_txt)) else v["view_label"]
                 view_results[idx] = {
                     "view_index": v["view_index"],
+                    "panel_index": v["view_index"],
                     "view_label": v["view_label"],
+                    "panel_label": eff_label,
+                    "detected_header": hdr_txt or None,
                     "bbox": v["bbox"],
                     "crop_width": v.get("crop_width"),
                     "crop_height": v.get("crop_height"),
@@ -876,7 +892,7 @@ def analyze_image_with_local_ollama(
                     "status": "ANALYZED",
                     "cached": was_cached,
                     "retried": True,
-                    "observation": obs.model_dump(mode="json"),
+                    "observation": obs_dict,
                     "error": None,
                 }
             else:
@@ -1008,8 +1024,8 @@ def _merge_view_observations(view_results: List[Dict[str, Any]], *, meta: Dict[s
         analyzed = [vr for vr in view_results if vr.get("status") == "ANALYZED" and vr.get("observation")]
         if len(analyzed) > 1:
             view_ids = [
-                f"{vr['view_label']}: {vr['observation'].get('object_identity_and_category') or vr['observation'].get('shape_and_structure') or 'view inspected'}"
-                for vr in analyzed[:8]
+                f"{vr.get('panel_label') or vr['view_label']}: {vr['observation'].get('object_identity_and_category') or vr['observation'].get('shape_and_structure') or 'view inspected'}"
+                for vr in analyzed[:18]
             ]
             differences_across_views = view_ids
 

@@ -358,6 +358,7 @@ def run_business_growth_optimizer(
     )
     target_curr = resolve_local_currency(display_location, target_country=target_country, fallback=prod["currency"])
     is_cross_border = bool(origin_country and origin_country.lower() != target_country.lower())
+    financial_is_illustrative = bool(comm_fin.get("is_illustrative"))
     landed_cost = build_landed_cost_model(
         source_currency=prod["currency"],
         target_currency=target_curr,
@@ -370,6 +371,29 @@ def run_business_growth_optimizer(
         is_cross_border=is_cross_border,
         domain_key=domain_spec.domain_key,
     )
+    if financial_is_illustrative:
+        supp_figs = ", ".join(
+            f"{lbl}={prod['currency']} {val:,.0f}"
+            for lbl, val in (
+                ("Manufacturing Cost", eff_manufacturing_cost),
+                ("Wholesale", eff_wholesale_price),
+                ("Retail", prod["selling_price"]),
+            )
+            if val is not None
+        ) or f"supplied {prod['currency']} values"
+        assumptions.append(
+            Assumption(
+                field="commercial_financials",
+                assumption=(
+                    f"Source cost/price figures ({supp_figs}) are explicitly marked ILLUSTRATIVE SAMPLE VALUES "
+                    "in the source document, NOT verified commercial facts; destination freight, duties, insurance, and retail realization remain UNKNOWN / Quote Needed."
+                ),
+                confidence=Confidence.low,
+            )
+        )
+        warnings.append(
+            f"Financial inputs carry ILLUSTRATIVE SAMPLE VALUE provenance in {prod['currency']}; verify audited unit economics and FX quotes before commercial commitment."
+        )
     missing_info.extend(profitability.missing_inputs)
 
     # 2. Channel pricing intelligence (Master Doc Feature 12: no price without cited comparable)
@@ -574,12 +598,15 @@ def run_business_growth_optimizer(
             f"prioritize {domain_spec.channel_templates[0].channel.replace('_', ' ') if domain_spec.channel_templates else 'focused pilot channels'}, "
             f"address verified compliance checks before scaling, and keep core product traits unchanged unless pilot feedback requires adjustment."
         )
+        from ...services.geography_service import get_country_regulatory_context
+
+        reg_label = get_country_regulatory_context(target_country, domain_spec.domain_key).primary_authority
         priorities = [
-            f"Complete {cat_profile.compliance_framework} & bilingual ({display_location}) labeling review before onboarding.",
+            f"Complete {reg_label} & bilingual ({display_location}) labeling review before onboarding.",
             f"Validate {domain_spec.domain_label} channel unit pricing in {display_location} against cited comparables.",
         ]
         launch_seq = [
-            f"Phase 1: Verify statutory requirements ({cat_profile.compliance_framework}) and finalize channel pilot terms",
+            f"Phase 1: Verify statutory requirements ({reg_label}) and finalize channel pilot terms",
             f"Phase 2: Launch initial pilot via {channels[0].replace('_', ' ')} in {display_location}",
             "Phase 3: Review pilot repeat velocity and expand distribution or optimize logistics",
         ]

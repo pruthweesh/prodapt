@@ -306,7 +306,7 @@ def run_compliance_validator(
                 applicability="NOT_APPLICABLE",
                 observed=None,
                 status=RequirementComplianceStatus.NOT_APPLICABLE,
-                explanation="Food ingredient declaration is not applicable to non-physical/digital products.",
+                explanation=f"Packaged food ingredient declaration is not applicable to {cat_profile.label} products.",
                 severity=ComplianceSeverity.INFORMATIONAL,
                 action=None,
                 chunk=None,

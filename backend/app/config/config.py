@@ -41,7 +41,12 @@ class Settings(BaseSettings):
     GEMINI_FAST_MODEL: Optional[str] = Field(default=None)
     GROQ_FAST_MODEL: Optional[str] = Field(default=None)
     LLM_TIMEOUT_SECONDS: float = Field(default=25.0, ge=2.0, le=120.0)
-    LLM_MAX_CONCURRENCY: int = Field(default=4, ge=1, le=32)
+    LLM_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=32)
+    LLM_PROVIDER_MAX_CONCURRENCY: int = Field(default=1, ge=1, le=16)
+    LLM_MIN_REQUEST_INTERVAL_SECONDS: float = Field(default=0.35, ge=0.0, le=10.0)
+    LLM_GROQ_TPM_LIMIT: int = Field(default=7200, ge=500, le=1000000)
+    LLM_MAX_RETRIES: int = Field(default=2, ge=1, le=5)
+    LLM_MAX_OUTPUT_TOKENS: int = Field(default=2048, ge=256, le=8192)
     COPILOT_STREAM_TIMEOUT_SECONDS: float = Field(default=30.0, ge=2.0, le=120.0)
     PIPELINE_AGENT_TIMEOUT_SECONDS: float = Field(default=45.0, ge=5.0, le=300.0)
     # Local Vision AI (Ollama + Qwen3-VL) configuration

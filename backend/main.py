@@ -29,7 +29,23 @@ def _parse_allowed_origins() -> list[str]:
         or str(settings.FRONTEND_ORIGIN)
     )
     origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
-    return origins or ["http://localhost:5173"]
+    if not origins:
+        origins = ["http://localhost:5173"]
+    if settings.ENVIRONMENT.strip().lower() != "production":
+        expanded: list[str] = []
+        for origin in origins:
+            if origin not in expanded:
+                expanded.append(origin)
+            if "://localhost" in origin:
+                alt = origin.replace("://localhost", "://127.0.0.1", 1)
+                if alt not in expanded:
+                    expanded.append(alt)
+            elif "://127.0.0.1" in origin:
+                alt = origin.replace("://127.0.0.1", "://localhost", 1)
+                if alt not in expanded:
+                    expanded.append(alt)
+        return expanded
+    return origins
 
 
 def _init_sentry() -> bool:

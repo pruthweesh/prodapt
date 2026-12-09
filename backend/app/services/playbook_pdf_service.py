@@ -342,11 +342,12 @@ def render_playbook_pdf_to_path(
     story.append(_styled_table(["Report Metadata", "Value"], meta_rows, styles, limitations, usable_width))
     story.append(Spacer(1, 10 * mm))
 
-    if playbook.completion_status.value == "PARTIAL":
+    if playbook.completion_status.value != "COMPLETE":
+        lim_preview = "; ".join(playbook.limitations[:3]) or f"Missing agent outputs: {', '.join(playbook.missing_agents) or 'see limitations'}"
         story.append(
             Paragraph(
                 _sanitize_text_for_pdf(
-                    f"PARTIAL REPORT NOTICE: Missing agent outputs ({', '.join(playbook.missing_agents) or 'none'}). Unavailable data is explicitly marked.",
+                    f"QUALITY GATE NOTICE ({playbook.completion_status.value}): {lim_preview}",
                     limitations,
                 ),
                 styles["warning"],

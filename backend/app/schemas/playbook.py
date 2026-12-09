@@ -12,7 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class PlaybookCompletionStatus(str, Enum):
     COMPLETE = "COMPLETE"
+    COMPLETE_WITH_LIMITATIONS = "COMPLETE_WITH_LIMITATIONS"
     PARTIAL = "PARTIAL"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
+    BLOCKED = "BLOCKED"
 
 
 class SectionStatus(str, Enum):
@@ -114,6 +117,7 @@ class PlaybookResponse(BaseModel):
     executive_metrics: Dict[str, Any] = Field(default_factory=dict)
     agent_provenance: Dict[str, Any] = Field(default_factory=dict)
     source_quality_summary: Dict[str, Any] = Field(default_factory=dict)
+    quality_gate: Dict[str, Any] = Field(default_factory=dict)
     sections: List[PlaybookSection] = Field(default_factory=list)
     citations: List[PlaybookCitationItem] = Field(default_factory=list)
     limitations: List[str] = Field(default_factory=list)

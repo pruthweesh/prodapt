@@ -95,6 +95,15 @@ def build_unified_product_context(
             "source": src,
             "provenance_tier": tier,
             "authoritative_provenance": auth_prov,
+            "provenance_classification": entry.get("provenance_classification") or (
+                "ILLUSTRATIVE_SAMPLE_VALUE" if entry.get("is_illustrative")
+                else "USER_CONFIRMED_FACT" if (src == "MANUAL" or tier in ("USER_CONFIRMED", "USER_APPROVED_EXTRACTED") or entry.get("verified"))
+                else "CONFLICTED" if (src == "CONFLICTING" or tier == "CONFLICTING")
+                else "IMAGE_OBSERVED" if (src == "IMAGE" or tier == "EXTRACTED_IMAGE")
+                else "SOURCE_DOCUMENT_ASSERTION" if (src == "DOCUMENT" or tier == "EXTRACTED_DOCUMENT")
+                else "UNKNOWN"
+            ),
+            "is_illustrative": bool(entry.get("is_illustrative")),
             "filename": entry.get("filename"),
             "page_number": entry.get("page_number"),
             "confidence": entry.get("confidence"),

@@ -45,7 +45,7 @@ import { validateProductForm } from '../utils/validation'
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp']
-const DOC_EXTS = ['.pdf', '.docx', '.txt', '.csv', '.xlsx']
+const DOC_EXTS = ['.pdf', '.docx', '.txt', '.md', '.json', '.csv', '.xlsx', '.pptx']
 
 const IMAGE_ROLES = [
   { value: 'front', label: 'Product Front' },
@@ -159,6 +159,9 @@ export function ProductProfilerPage() {
   const [assetPreview, setAssetPreview] = useState(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const skipProfileFetchIdRef = useRef(null)
+  const imageInputRef = useRef(null)
+  const docInputRef = useRef(null)
+  const queuedImagesRef = useRef([])
 
   // Optional direct quick profiler preview
   const [profilerLoading, setProfilerLoading] = useState(false)
@@ -202,12 +205,18 @@ export function ProductProfilerPage() {
   }, [createdProduct?.id, refreshProfile])
 
   useEffect(() => {
+    queuedImagesRef.current = queuedImages
+  }, [queuedImages])
+
+  useEffect(() => {
     return () => {
-      for (const q of queuedImages) {
-        if (q.previewUrl) URL.revokeObjectURL(q.previewUrl)
+      for (const q of queuedImagesRef.current) {
+        if (q.previewUrl && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(q.previewUrl)
+        }
       }
     }
-  }, [queuedImages])
+  }, [])
 
   const startEditing = (prod) => {
     const meta = prod.product_metadata || {}
@@ -304,6 +313,10 @@ export function ProductProfilerPage() {
       const hasExt = allowedExts.some((ext) => lower.endsWith(ext))
       if (!hasExt) {
         setUploadError(`Unsupported file '${f.name}'. Allowed: ${allowedExts.join(', ')}`)
+        continue
+      }
+      if (f.size === 0) {
+        setUploadError(`File '${f.name}' is empty (0 bytes).`)
         continue
       }
       if (f.size > MAX_FILE_BYTES) {
@@ -455,7 +468,8 @@ export function ProductProfilerPage() {
   }
 
   const handleImagePick = async (e) => {
-    const rawFiles = e.target.files
+    // Snapshot live FileList BEFORE resetting input.value (clearing value empties live FileList in Chromium)
+    const rawFiles = Array.from(e.target.files || [])
     e.target.value = ''
     await processSelectedImages(rawFiles)
   }
@@ -478,7 +492,8 @@ export function ProductProfilerPage() {
   }
 
   const handleDocPick = async (e) => {
-    const rawFiles = e.target.files
+    // Snapshot live FileList BEFORE resetting input.value (clearing value empties live FileList in Chromium)
+    const rawFiles = Array.from(e.target.files || [])
     e.target.value = ''
     await processSelectedDocs(rawFiles)
   }
@@ -1182,6 +1197,7 @@ export function ProductProfilerPage() {
                   <ImageIcon className="size-3.5" />
                   Add Images
                   <input
+                    ref={imageInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     multiple
@@ -1193,6 +1209,15 @@ export function ProductProfilerPage() {
 
               <div
                 data-testid="image-dropzone"
+                role="button"
+                tabIndex={0}
+                onClick={() => imageInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    imageInputRef.current?.click()
+                  }
+                }}
                 onDragOver={(e) => {
                   e.preventDefault()
                   setDragOverImages(true)
@@ -1203,7 +1228,7 @@ export function ProductProfilerPage() {
                   setDragOverImages(false)
                   await processSelectedImages(e.dataTransfer?.files)
                 }}
-                className={`rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-all ${
+                className={`cursor-pointer rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-all ${
                   dragOverImages
                     ? 'border-[#087A5B] bg-[#E8F5EF]/80 scale-[1.01]'
                     : 'border-[#D8E6DF] bg-[#F5FAF7]/65 hover:border-[#087A5B]/50'
@@ -1211,13 +1236,22 @@ export function ProductProfilerPage() {
               >
                 <ImageIcon className="mx-auto mb-1.5 size-5 text-[#087A5B]" aria-hidden="true" />
                 <p className="font-medium text-[#07372F]">
-                  Drag &amp; drop product views or label photos here
+                  Drag &amp; drop product views or label photos here (or click to browse)
                 </p>
                 <p className="mt-0.5 text-[11px] text-[#64756D]">
                   Supports single-angle &amp; multi-view grid sheets (PNG, JPG, WEBP up to 10 MB)
                 </p>
               </div>
             </div>
+
+            {uploadingAssets && (
+              <div className="mt-3 space-y-1">
+                <p className="text-xs font-medium text-[#087A5B]">Uploading &amp; processing files…</p>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8F5EF]">
+                  <div className="h-full w-2/3 rounded-full bg-[#087A5B] shimmer-skeleton" />
+                </div>
+              </div>
+            )}
 
             {(queuedImages.length > 0 || savedImages.length > 0) && (
               <div className="mt-3 grid grid-cols-2 gap-2.5">
@@ -1351,6 +1385,11 @@ export function ProductProfilerPage() {
             title="Product Specification Documents"
             subtitle="Upload PDFs, Word docs, TXT specs, or CSV/Excel product sheets"
           >
+            {uploadError && (
+              <div className="mb-3">
+                <ErrorBanner message={uploadError} />
+              </div>
+            )}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <select
@@ -1369,8 +1408,9 @@ export function ProductProfilerPage() {
                   <Upload className="size-3.5" />
                   Upload Documents
                   <input
+                    ref={docInputRef}
                     type="file"
-                    accept=".pdf,.docx,.txt,.csv,.xlsx,.pptx"
+                    accept=".pdf,.docx,.txt,.md,.json,.csv,.xlsx,.pptx"
                     multiple
                     onChange={handleDocPick}
                     className="sr-only"
@@ -1380,6 +1420,15 @@ export function ProductProfilerPage() {
 
               <div
                 data-testid="document-dropzone"
+                role="button"
+                tabIndex={0}
+                onClick={() => docInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    docInputRef.current?.click()
+                  }
+                }}
                 onDragOver={(e) => {
                   e.preventDefault()
                   setDragOverDocs(true)
@@ -1390,7 +1439,7 @@ export function ProductProfilerPage() {
                   setDragOverDocs(false)
                   await processSelectedDocs(e.dataTransfer?.files)
                 }}
-                className={`rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-all ${
+                className={`cursor-pointer rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-all ${
                   dragOverDocs
                     ? 'border-[#087A5B] bg-[#E8F5EF]/80 scale-[1.01]'
                     : 'border-[#D8E6DF] bg-[#F5FAF7]/65 hover:border-[#087A5B]/50'
@@ -1398,10 +1447,10 @@ export function ProductProfilerPage() {
               >
                 <FileText className="mx-auto mb-1.5 size-5 text-[#087A5B]" aria-hidden="true" />
                 <p className="font-medium text-[#07372F]">
-                  Drag &amp; drop product catalogs, datasheets, or BOM spreadsheets
+                  Drag &amp; drop product catalogs, datasheets, or BOM spreadsheets (or click to browse)
                 </p>
                 <p className="mt-0.5 text-[11px] text-[#64756D]">
-                  Accepted: PDF, DOCX, XLSX, CSV, TXT (up to 10 MB per file)
+                  Accepted: PDF, DOCX, PPTX, XLSX, CSV, TXT (up to 10 MB per file)
                 </p>
               </div>
             </div>
@@ -1509,6 +1558,22 @@ export function ProductProfilerPage() {
                   {creatingFromDocs
                     ? 'Creating Product & Extracting…'
                     : 'Create Product & Extract from Uploaded Files'}
+                </button>
+              </div>
+            )}
+
+            {createdProduct && (queuedDocs.length > 0 || queuedImages.length > 0) && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => uploadAssetsForProduct(createdProduct.id, queuedImages, queuedDocs)}
+                  disabled={uploadingAssets}
+                  className="btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-60"
+                >
+                  <Upload className="size-3.5" />
+                  {uploadingAssets
+                    ? 'Uploading Queued Files…'
+                    : `Upload ${queuedImages.length + queuedDocs.length} Queued File(s) to ${createdProduct.name}`}
                 </button>
               </div>
             )}

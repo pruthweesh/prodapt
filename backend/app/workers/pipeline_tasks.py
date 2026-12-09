@@ -425,6 +425,29 @@ def execute_pipeline(
         if selected_state and selected_state not in target_locations:
             target_locations.insert(0, selected_state)
 
+        from ..services.geography_service import infer_target_country
+
+        doc_ids = [
+            str(a.get("id"))
+            for a in (unified_ctx.get("assets") or [])
+            if isinstance(a, dict) and str(a.get("kind") or "").upper() == "DOCUMENT" and a.get("id")
+        ]
+        img_ids = [
+            str(a.get("id"))
+            for a in (unified_ctx.get("assets") or [])
+            if isinstance(a, dict) and str(a.get("kind") or "").upper() == "IMAGE" and a.get("id")
+        ]
+        mand_country = None
+        mand_region = None
+        if expansion_strategy == "MANDATORY_TARGET_LOCATION":
+            first_loc = next((x for x in selected_locations if isinstance(x, dict)), {}) if selected_locations else {}
+            mand_region = (first_loc.get("state") or selected_state or "").strip() or None
+            raw_c = (first_loc.get("country") or "").strip()
+            if raw_c:
+                mand_country = infer_target_country(raw_c, explicit_country=raw_c)
+            elif mand_region or selected_city:
+                mand_country = infer_target_country(mand_region or selected_city, state=mand_region, default="") or None
+
         initial_state = build_initial_state(
             job_id=job_id,
             product_id=str(product.id),
@@ -436,6 +459,12 @@ def execute_pipeline(
             target_locations=target_locations,
             selected_state=selected_state,
             selected_city=selected_city,
+            selected_target_country=mand_country,
+            selected_target_region=mand_region,
+            selected_target_city=selected_city,
+            source_document_ids=doc_ids,
+            image_asset_ids=img_ids,
+            product_context_version=unified_ctx.get("profile_version"),
             execution_mode=execution_mode,
             active_execution_agents=active_agents,
         )

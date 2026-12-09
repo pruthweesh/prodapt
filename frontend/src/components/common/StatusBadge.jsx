@@ -13,7 +13,9 @@ const VARIANT_STYLES = {
   QUEUED: 'bg-[#E8F5EF] text-[#064B3C] border-[#B7DFCE]',
   PENDING: 'bg-amber-50 text-amber-700 border-amber-200',
   PARTIAL: 'bg-amber-50 text-amber-700 border-amber-200',
+  COMPLETE_WITH_LIMITATIONS: 'bg-amber-50 text-amber-800 border-amber-300',
   REVIEW_REQUIRED: 'bg-amber-50 text-amber-800 border-amber-300',
+  BLOCKED: 'bg-rose-50 text-rose-700 border-rose-300',
   MEDIUM: 'bg-amber-50 text-amber-700 border-amber-200',
   MODERATE: 'bg-amber-50 text-amber-700 border-amber-200',
   MODERATE_COMPATIBILITY: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -34,6 +36,8 @@ const VARIANT_STYLES = {
   INSUFFICIENT: 'bg-slate-100 text-slate-700 border-slate-300',
 
   // Execution provenance & source quality badges
+  LIVE_LLM: 'bg-[#E8F5EF] text-[#064B3C] border-[#B7DFCE]',
+  CACHED_LLM: 'bg-cyan-50 text-cyan-800 border-cyan-300',
   LLM_GENERATED: 'bg-[#E8F5EF] text-[#064B3C] border-[#B7DFCE]',
   AI_GROUNDED: 'bg-[#E8F5EF] text-[#064B3C] border-[#B7DFCE]',
   LLM_WITH_DETERMINISTIC_FALLBACK: 'bg-amber-50 text-amber-800 border-amber-300',
@@ -47,6 +51,8 @@ const VARIANT_STYLES = {
 }
 
 const DISPLAY_LABELS = {
+  LIVE_LLM: 'LIVE LLM',
+  CACHED_LLM: 'CACHED LLM',
   LLM_GENERATED: 'AI-GENERATED',
   LLM_WITH_DETERMINISTIC_FALLBACK: 'AI + FALLBACK',
   DETERMINISTIC_FALLBACK: 'DETERMINISTIC FALLBACK',

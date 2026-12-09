@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import logging
+import re
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -120,10 +121,21 @@ class ExecutionProvenanceMode(str, Enum):
 class AgentExecutionProvenance(BaseModel):
     """Standardized execution provenance & reliability separation across all 10 agents."""
 
+    agent_name: Optional[str] = None
     execution_mode: ExecutionProvenanceMode
+    final_execution_mode: str = "DETERMINISTIC_FALLBACK"  # LIVE_LLM | CACHED_LLM | DETERMINISTIC_FALLBACK | INSUFFICIENT_EVIDENCE | RULE_BASED
     provenance_status: str = "DETERMINISTIC_FALLBACK"  # LIVE_AI_GENERATED | CACHED_AI_GENERATED | DETERMINISTIC_FALLBACK | INSUFFICIENT_EVIDENCE | PROVIDER_QUOTA_EXHAUSTED
+    primary_provider: Optional[str] = None
+    actual_provider_used: Optional[str] = None
+    actual_model: Optional[str] = None
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None
+    attempt_count: int = 0
+    request_token_estimate: Optional[int] = None
+    response_token_usage: Optional[int] = None
+    total_token_usage: Optional[int] = None
+    response_status: Optional[str] = None
+    retry_reason: Optional[str] = None
     llm_attempted: bool = False
     llm_succeeded: bool = False
     cached_ai_used: bool = False
@@ -141,6 +153,8 @@ class AgentExecutionProvenance(BaseModel):
     source_quality: str = "UNVERIFIED"  # HIGH | MEDIUM | LOW | UNVERIFIED
     analysis_confidence: str = "INSUFFICIENT"  # HIGH | MEDIUM | LOW | INSUFFICIENT
     recommendation_reliability: str = "INSUFFICIENT"  # HIGH | MEDIUM | LOW | INSUFFICIENT
+    validation_status: str = "PASSED"  # PASSED | PASSED_WITH_WARNINGS | FALLBACK_ONLY | INSUFFICIENT_EVIDENCE
+    validation_issues: List[str] = Field(default_factory=list)
     generated_at: str = ""
 
 
@@ -325,37 +339,67 @@ def get_unified_product_context_for_agent(
 
 
 def format_unified_context_for_agent(unified_context: Optional[Dict[str, Any]]) -> str:
-    """Render complete, source-aware product intelligence summary for all 10 agents."""
+    """Render compact, deduplicated, provenance-preserving product context for all 10 agents."""
     if not isinstance(unified_context, dict) or not unified_context:
         return ""
     lines: List[str] = [
         f"AUTHORITATIVE PRODUCT CONTEXT (status={unified_context.get('profile_status', 'DRAFT')}, version={unified_context.get('profile_version', '1')}):"
     ]
     field_sources = unified_context.get("field_sources") or {}
+    seen_keys: set[str] = set()
+
+    def _compact_val(val: Any, limit: int = 140) -> str:
+        s = re.sub(r"\s+", " ", str(val)).strip()
+        return s[:limit] + ("..." if len(s) > limit else "")
 
     def _with_prov(key: str, val: Any) -> str:
         fs = field_sources.get(key) if isinstance(field_sources, dict) else None
         prov = fs.get("authoritative_provenance") if isinstance(fs, dict) else None
-        return f"{key}={val} [{prov}]" if prov else f"{key}={val}"
+        cval = _compact_val(val)
+        return f"{key}={cval} [{prov}]" if prov else f"{key}={cval}"
+
+    def _collect_facts(raw: Dict[str, Any], max_items: int) -> List[str]:
+        out: List[str] = []
+        for k, v in raw.items():
+            norm = str(k).strip().lower()
+            if not norm or norm in seen_keys or v is None or v == "":
+                continue
+            seen_keys.add(norm)
+            out.append(_with_prov(k, v))
+            if len(out) >= max_items:
+                break
+        return out
 
     confirmed = unified_context.get("confirmed_facts") or {}
     if confirmed:
-        items = [_with_prov(k, v) for k, v in list(confirmed.items())[:18]]
-        lines.append(f"- User-Confirmed Facts: {'; '.join(items)}")
+        items = _collect_facts(confirmed, 16)
+        if items:
+            lines.append(f"- User-Confirmed Facts: {'; '.join(items)}")
     approved = unified_context.get("approved_extracted_facts") or {}
     if approved:
-        items = [_with_prov(k, v) for k, v in list(approved.items())[:14]]
-        lines.append(f"- Document-Verified / Approved Facts: {'; '.join(items)}")
+        items = _collect_facts(approved, 10)
+        if items:
+            lines.append(f"- Document-Verified / Approved Facts: {'; '.join(items)}")
     unconfirmed = unified_context.get("unconfirmed_extracted_facts") or {}
     if unconfirmed:
-        items = [_with_prov(k, v) for k, v in list(unconfirmed.items())[:14]]
-        lines.append(f"- Extracted Facts (awaiting user review; treat with provenance): {'; '.join(items)}")
+        items = _collect_facts(unconfirmed, 10)
+        if items:
+            lines.append(f"- Extracted Facts (awaiting review; preserve provenance): {'; '.join(items)}")
     comm = unified_context.get("commercial_financials") or {}
     if isinstance(comm, dict) and comm:
         c_curr = comm.get("currency")
-        mfg = comm.get("manufacturing_cost_amount") or (comm.get("manufacturing_cost") or {}).get("original_amount") if isinstance(comm.get("manufacturing_cost"), dict) else comm.get("manufacturing_cost")
-        whs = comm.get("wholesale_price_amount") or (comm.get("wholesale_price") or {}).get("original_amount") if isinstance(comm.get("wholesale_price"), dict) else comm.get("wholesale_price")
-        ret = comm.get("retail_price_amount") or (comm.get("retail_price") or {}).get("original_amount") if isinstance(comm.get("retail_price"), dict) else comm.get("retail_price")
+        mc_raw = comm.get("manufacturing_cost")
+        wp_raw = comm.get("wholesale_price")
+        rp_raw = comm.get("retail_price")
+        mfg = comm.get("manufacturing_cost_amount")
+        if mfg is None:
+            mfg = mc_raw.get("original_amount") if isinstance(mc_raw, dict) else mc_raw
+        whs = comm.get("wholesale_price_amount")
+        if whs is None:
+            whs = wp_raw.get("original_amount") if isinstance(wp_raw, dict) else wp_raw
+        ret = comm.get("retail_price_amount")
+        if ret is None:
+            ret = rp_raw.get("original_amount") if isinstance(rp_raw, dict) else rp_raw
         fin_parts = [f"currency={c_curr}"] if c_curr else []
         if mfg is not None:
             fin_parts.append(f"manufacturing_cost={mfg}")
@@ -368,40 +412,46 @@ def format_unified_context_for_agent(unified_context: Optional[Dict[str, Any]]) 
     custom = unified_context.get("custom_attributes") or []
     if custom:
         c_parts = []
-        for attr in custom[:14]:
+        for attr in custom:
             if isinstance(attr, dict):
                 nm = attr.get("name") or attr.get("label") or attr.get("key")
                 val = attr.get("value")
-                tier = attr.get("authoritative_provenance") or attr.get("provenance_tier") or attr.get("source") or "UNKNOWN"
-                if nm and val is not None:
-                    c_parts.append(f"{nm}={val} [{tier}]")
+                norm = str(nm or "").strip().lower()
+                if nm and val is not None and norm not in seen_keys:
+                    seen_keys.add(norm)
+                    tier = attr.get("authoritative_provenance") or attr.get("provenance_tier") or attr.get("source") or "UNKNOWN"
+                    c_parts.append(f"{nm}={_compact_val(val, 100)} [{tier}]")
+                    if len(c_parts) >= 10:
+                        break
         if c_parts:
             lines.append(f"- Custom Domain Attributes: {'; '.join(c_parts)}")
     contradictions = unified_context.get("contradictions") or []
     if contradictions:
-        c_labels = [str(c.get("label") or c.get("field") or "unknown") for c in contradictions[:8] if isinstance(c, dict)]
+        c_labels = [str(c.get("label") or c.get("field") or "unknown") for c in contradictions[:6] if isinstance(c, dict)]
         lines.append(f"- Unresolved Contradictions (do NOT silently resolve): {', '.join(c_labels)}")
     missing = unified_context.get("missing_information") or []
     if missing:
-        lines.append(f"- Missing Information (do NOT invent): {', '.join(str(m) for m in missing[:12])}")
+        lines.append(f"- Missing Information (do NOT invent): {', '.join(str(m) for m in missing[:10])}")
     img_intel = unified_context.get("image_intelligence") or {}
+    views_ok = 0
     if isinstance(img_intel, dict) and img_intel.get("uploaded_images_count"):
+        views_ok = int(img_intel.get("views_succeeded") or 0)
         obs = img_intel.get("direct_visual_observations") or img_intel.get("visually_observed_attributes") or []
         discs = img_intel.get("document_discrepancies") or []
         lines.append(
             f"- Image Intelligence (provider={img_intel.get('processing_provider')}, model={img_intel.get('selected_vision_model')}, "
-            f"status={img_intel.get('processing_status')}, views={img_intel.get('views_succeeded')}/{img_intel.get('views_detected')}): "
-            f"Direct visual={'; '.join(str(x)[:100] for x in obs[:5]) or 'none'}; "
+            f"status={img_intel.get('processing_status')}, views={views_ok}/{img_intel.get('views_detected')}): "
+            f"Direct visual={'; '.join(str(x)[:80] for x in obs[:4]) or 'none'}; "
             f"Doc-vs-Image discrepancies={len(discs)}"
         )
     img_notes = unified_context.get("image_notes") or []
-    if img_notes:
-        lines.append(f"- Uploaded Imagery Notes: {' | '.join(str(n)[:180] for n in img_notes[:4])}")
+    if img_notes and views_ok == 0:
+        lines.append(f"- Uploaded Imagery Notes: {' | '.join(str(n)[:120] for n in img_notes[:2])}")
     manifests = unified_context.get("extraction_manifest") or []
     if manifests:
         m_parts = [
             f"{m.get('original_filename')}({m.get('file_type')}: {m.get('processing_status')}, pages/sheets={m.get('total_pages_or_sheets')}, tables={m.get('extracted_table_count')})"
-            for m in manifests[:4]
+            for m in manifests[:2]
             if isinstance(m, dict)
         ]
         if m_parts:
@@ -409,9 +459,9 @@ def format_unified_context_for_agent(unified_context: Optional[Dict[str, Any]]) 
     doc_excerpts = unified_context.get("document_excerpts") or []
     if doc_excerpts:
         ex_parts = [
-            f"{d.get('filename', 'doc')}: {str(d.get('excerpt') or '')[:220]}"
-            for d in doc_excerpts[:3]
-            if isinstance(d, dict)
+            f"{d.get('filename', 'doc')}: {_compact_val(d.get('excerpt') or '', 150)}"
+            for d in doc_excerpts[:2]
+            if isinstance(d, dict) and d.get("excerpt")
         ]
         if ex_parts:
             lines.append(f"- Uploaded Document Excerpts: {' | '.join(ex_parts)}")
@@ -544,7 +594,7 @@ def collect_external_web_evidence(
             f"[EXT-{idx}] ({r.authority_category} | Quality={r.quality_label} | {r.verification_state} | {r.freshness_status}) {r.title} | "
             f"Publisher: {r.publisher} | Published: {r.published_date or 'unknown'} | "
             f"URL: {r.url} | Retrieved: {r.retrieved_at}\n"
-            f"Snippet: {r.snippet}"
+            f"Snippet: {str(r.snippet or '')[:320]}"
         )
     block = (
         f"EXTERNAL_WEB_EVIDENCE (role={agent_role}, query={bundle.query}, status={bundle.status}):\n"
@@ -730,6 +780,7 @@ def merge_external_research_notes(
 
 def build_agent_execution_provenance(
     *,
+    agent_name: Optional[str] = None,
     execution_mode: AgentExecutionMode,
     llm_used: bool,
     llm_fallback_reason: Optional[str] = None,
@@ -752,11 +803,24 @@ def build_agent_execution_provenance(
         llm_succeeded = False
         llm_provider = None
         llm_model = None
+        primary_provider = trace.get("primary_provider")
+        actual_provider = None
+        actual_model = None
     else:
         llm_attempted = bool(trace.get("llm_attempted", llm_used or bool(llm_fallback_reason)))
         llm_succeeded = bool(llm_used and trace.get("llm_succeeded", llm_used))
         llm_provider = trace.get("llm_provider") if llm_attempted else None
         llm_model = trace.get("llm_model") if llm_attempted else None
+        primary_provider = trace.get("primary_provider") if llm_attempted else None
+        actual_provider = (trace.get("actual_provider_used") or llm_provider) if llm_succeeded else None
+        actual_model = (trace.get("actual_model") or llm_model) if llm_succeeded else None
+
+    attempt_count = int(trace.get("attempt_count") or (1 if llm_attempted and not trace.get("cached") else 0))
+    req_tokens = trace.get("request_token_estimate")
+    resp_tokens = trace.get("response_token_usage")
+    tot_tokens = trace.get("total_token_usage")
+    resp_status = trace.get("response_status")
+    retry_reason = trace.get("retry_reason")
 
     fallback_used = bool(
         partial_llm_fallback
@@ -816,16 +880,25 @@ def build_agent_execution_provenance(
 
     if execution_mode == AgentExecutionMode.INSUFFICIENT_EVIDENCE and not quota_exhausted:
         prov_status = "INSUFFICIENT_EVIDENCE"
+        final_mode = "INSUFFICIENT_EVIDENCE"
     elif quota_exhausted and not llm_succeeded:
         prov_status = "PROVIDER_QUOTA_EXHAUSTED"
+        final_mode = "DETERMINISTIC_FALLBACK"
     elif cached_ai_used:
         prov_status = "CACHED_AI_GENERATED"
+        final_mode = "CACHED_LLM"
     elif llm_succeeded:
         prov_status = "LIVE_AI_GENERATED"
+        final_mode = "LIVE_LLM"
     elif execution_mode == AgentExecutionMode.INSUFFICIENT_EVIDENCE:
         prov_status = "INSUFFICIENT_EVIDENCE"
+        final_mode = "INSUFFICIENT_EVIDENCE"
+    elif not llm_attempted and prov_mode == ExecutionProvenanceMode.RULE_BASED:
+        prov_status = "DETERMINISTIC_FALLBACK"
+        final_mode = "RULE_BASED"
     else:
         prov_status = "DETERMINISTIC_FALLBACK"
+        final_mode = "DETERMINISTIC_FALLBACK"
 
     # Separated Concept 1: source_quality (HIGH | MEDIUM | LOW | UNVERIFIED)
     if total_sources == 0:
@@ -865,10 +938,21 @@ def build_agent_execution_provenance(
         rec_reliability = "LOW"
 
     return AgentExecutionProvenance(
+        agent_name=agent_name,
         execution_mode=prov_mode,
+        final_execution_mode=final_mode,
         provenance_status=prov_status,
+        primary_provider=primary_provider,
+        actual_provider_used=actual_provider,
+        actual_model=actual_model,
         llm_provider=llm_provider,
         llm_model=llm_model,
+        attempt_count=attempt_count,
+        request_token_estimate=req_tokens,
+        response_token_usage=resp_tokens,
+        total_token_usage=tot_tokens,
+        response_status=resp_status,
+        retry_reason=retry_reason,
         llm_attempted=llm_attempted,
         llm_succeeded=llm_succeeded,
         cached_ai_used=cached_ai_used,
@@ -909,6 +993,7 @@ def apply_execution_provenance(
         return output
     ext_notes = getattr(output, "external_research_notes", None)
     prov = build_agent_execution_provenance(
+        agent_name=exec_meta.agent_name,
         execution_mode=exec_meta.execution_mode,
         llm_used=bool(exec_meta.llm_used),
         llm_fallback_reason=exec_meta.llm_fallback_reason,
@@ -944,6 +1029,24 @@ def apply_execution_provenance(
                     prov.analysis_confidence = "LOW"
                 if prov.recommendation_reliability in {"HIGH", "MEDIUM"}:
                     prov.recommendation_reliability = "LOW"
+
+    val_issues: List[str] = []
+    if prov.provenance_status == "INSUFFICIENT_EVIDENCE":
+        val_issues.append("Insufficient KB or external evidence to substantiate conclusions.")
+    if prov.fallback_used and not prov.llm_succeeded:
+        val_issues.append(f"Deterministic fallback active ({prov.fallback_reason or 'provider unavailable'}).")
+    if prov.source_quality in ("LOW", "UNVERIFIED") and prov.source_count > 0:
+        val_issues.append(f"External/KB source quality is {prov.source_quality} ({prov.high_quality_source_count} high-quality sources).")
+    prov.validation_issues = val_issues
+    if prov.provenance_status == "INSUFFICIENT_EVIDENCE":
+        prov.validation_status = "INSUFFICIENT_EVIDENCE"
+    elif prov.fallback_used and not prov.llm_succeeded:
+        prov.validation_status = "FALLBACK_ONLY"
+    elif val_issues:
+        prov.validation_status = "PASSED_WITH_WARNINGS"
+    else:
+        prov.validation_status = "PASSED"
+
     exec_meta.execution_provenance = prov
     if hasattr(output, "execution_provenance"):
         setattr(output, "execution_provenance", prov)
@@ -1059,12 +1162,22 @@ def invoke_agent_llm(
         )
         validated = result if isinstance(result, schema) else schema.model_validate(result)
         trace = llm_service.get_last_llm_invocation_trace() or {}
+        req_est = trace.get("request_token_estimate") or max(1, (len(prompt) + len(system_prompt or "")) // 4)
         _LAST_AGENT_LLM_TRACE.set(
             {
                 "llm_attempted": True,
                 "llm_succeeded": True,
+                "primary_provider": trace.get("primary_provider"),
+                "actual_provider_used": trace.get("actual_provider_used") or trace.get("llm_provider"),
+                "actual_model": trace.get("actual_model") or trace.get("llm_model"),
                 "llm_provider": trace.get("llm_provider"),
                 "llm_model": trace.get("llm_model"),
+                "attempt_count": trace.get("attempt_count", 0 if trace.get("cached") else 1),
+                "request_token_estimate": req_est,
+                "response_token_usage": trace.get("response_token_usage"),
+                "total_token_usage": trace.get("total_token_usage"),
+                "response_status": trace.get("response_status") or ("CACHED_HIT" if trace.get("cached") else "OK"),
+                "retry_reason": trace.get("retry_reason"),
                 "cached": bool(trace.get("cached", False)),
                 "quota_exhausted": bool(trace.get("quota_exhausted", False)),
                 "daily_quota_exhausted": bool(trace.get("daily_quota_exhausted", False)),
@@ -1075,6 +1188,7 @@ def invoke_agent_llm(
         return validated, None
     except (LLMServiceError, ValidationError, ValueError, TypeError) as exc:
         trace = llm_service.get_last_llm_invocation_trace() or {}
+        req_est = trace.get("request_token_estimate") or max(1, (len(prompt) + len(system_prompt or "")) // 4)
         quota_flag = bool(
             trace.get("quota_exhausted")
             or trace.get("daily_quota_exhausted")
@@ -1090,8 +1204,17 @@ def invoke_agent_llm(
             {
                 "llm_attempted": True,
                 "llm_succeeded": False,
+                "primary_provider": trace.get("primary_provider"),
+                "actual_provider_used": trace.get("actual_provider_used"),
+                "actual_model": trace.get("actual_model"),
                 "llm_provider": trace.get("llm_provider"),
                 "llm_model": trace.get("llm_model"),
+                "attempt_count": trace.get("attempt_count", 1),
+                "request_token_estimate": req_est,
+                "response_token_usage": trace.get("response_token_usage"),
+                "total_token_usage": trace.get("total_token_usage"),
+                "response_status": trace.get("response_status") or ("QUOTA_EXHAUSTED" if quota_flag else "FAILED"),
+                "retry_reason": trace.get("retry_reason"),
                 "cached": False,
                 "quota_exhausted": quota_flag,
                 "daily_quota_exhausted": bool(trace.get("daily_quota_exhausted", False)),
@@ -1102,10 +1225,14 @@ def invoke_agent_llm(
         logger.warning("Agent LLM invocation fell back (%s): %s", schema.__name__, type(exc).__name__)
         return None, reason_msg
     except Exception as exc:
+        req_est = max(1, (len(prompt) + len(system_prompt or "")) // 4)
         _LAST_AGENT_LLM_TRACE.set(
             {
                 "llm_attempted": True,
                 "llm_succeeded": False,
+                "attempt_count": 1,
+                "request_token_estimate": req_est,
+                "response_status": "FAILED",
                 "fallback_used": True,
                 "error_summary": f"LLM execution failed ({type(exc).__name__}).",
             }

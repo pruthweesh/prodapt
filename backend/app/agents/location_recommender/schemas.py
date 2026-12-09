@@ -110,6 +110,8 @@ class LocationRecommendationItem(BaseModel):
     longitude: Optional[float] = None
     rank: int = Field(..., ge=1)
     overall_suitability_score: Optional[float] = None
+    external_suitability_score: Optional[float] = None
+    scoring_basis: str = Field(default="KB_SCORED")  # KB_SCORED | PRELIMINARY_EXTERNAL_RESEARCH | INSUFFICIENT_EVIDENCE
     evidence_coverage: float = Field(..., ge=0.0, le=1.0)
     confidence: EvidenceConfidence
     criterion_scores: List[CriterionScore] = Field(default_factory=list)

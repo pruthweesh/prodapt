@@ -260,6 +260,20 @@ _SOCIAL_MEDIA_DOMAINS = (
     "tiktok.com",
 )
 
+_SUPPLIER_DIRECTORY_DOMAINS = (
+    "made-in-china.com",
+    "alibaba.com",
+    "aliexpress.com",
+    "dhgate.com",
+    "exportersindia.com",
+    "tradeindia.com",
+    "indiamart.com",
+    "globalsources.com",
+    "accio.com",
+    "ec21.com",
+    "1688.com",
+)
+
 _COMMERCIAL_DOMAINS = (
     "indiafilings.com",
     "vakilsearch.com",
@@ -278,6 +292,15 @@ _COMMERCIAL_DOMAINS = (
     "flipkart.com",
     "indiamart.com",
     "tradeindia.com",
+    "made-in-china.com",
+    "alibaba.com",
+    "aliexpress.com",
+    "dhgate.com",
+    "exportersindia.com",
+    "globalsources.com",
+    "accio.com",
+    "ec21.com",
+    "1688.com",
     "justdial.com",
     "bigbasket.com",
     "blinkit.com",
@@ -780,7 +803,10 @@ def assess_external_source_quality(
     elif verification_state == "OFFICIAL_SOURCE_MATCHED":
         limitations.append("Matched official domain, but only search snippet was retrieved unless full text is cited.")
     if authority == "COMMERCIAL_INFORMATION":
-        limitations.append("Commercial/consultancy source; cannot independently establish legal compliance.")
+        if _matches_host(extracted_pub, _SUPPLIER_DIRECTORY_DOMAINS):
+            limitations.append("Wholesale/B2B supplier directory listing — proves supply offers, NOT consumer demand or legal compliance.")
+        else:
+            limitations.append("Commercial/consultancy source; cannot independently establish legal compliance or market demand.")
     elif authority == "SOCIAL_MEDIA":
         limitations.append("Social media source; cannot independently establish factual or regulatory claims.")
 
@@ -900,6 +926,13 @@ def _is_noisy_or_off_domain_result(
             subj_tokens = [w for w in re.findall(r"[a-z]{4,}", cat_prod) if w not in ("product", "export", "market")]
             if not any(tok in blob for tok in subj_tokens[:4]):
                 return True
+    # Reject blatantly off-subject toy/thrift/unrelated-tradition noise when evaluating stone/cultural sculptures
+    if any(tok in cat_prod for tok in ("sculpture", "statue", "marble", "carv", "handicraft")):
+        off_topic_tokens = ("marble run", "marble race", "thrift store", "flea market haul", "action figure")
+        if any(ot in blob for ot in off_topic_tokens):
+            return True
+        if "chinese" in cat_prod and any(ot in blob for ot in ("venus de milo", "greek goddess", "roman bust", "christian angel")) and "chinese" not in blob:
+            return True
     return False
 
 

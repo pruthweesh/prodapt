@@ -195,8 +195,9 @@ def _finalize_node_run(
 def _resolve_location_fields(
     state: PipelineState,
 ) -> Tuple[Any, Optional[str], Optional[str]]:
-    """Extract location_recommender output and resolved state/city for downstream nodes."""
+    """Extract location_recommender output and resolved state/city with hard Strategy A/B isolation."""
     from ..agents.location_recommender.schemas import LocationRecommenderOutput
+    from ..services.geography_service import infer_target_country
 
     outputs = state.get("agent_outputs") or {}
     lr_output = _load_schema(outputs.get("location_recommender"), LocationRecommenderOutput)
@@ -208,15 +209,25 @@ def _resolve_location_fields(
         resolved_city = (top_rec.suggested_cities[0] if top_rec.suggested_cities else None)
         return lr_output, resolved_state, resolved_city
 
-    resolved_state = state.get("selected_state")
+    resolved_state = state.get("selected_state") or state.get("selected_target_region")
     if not resolved_state:
         target_locs = state.get("target_locations") or []
         if target_locs:
             resolved_state = target_locs[0]
+    if not resolved_state and state.get("selected_target_country"):
+        resolved_state = state.get("selected_target_country")
     if not resolved_state and lr_output is not None and lr_output.recommendations:
         resolved_state = lr_output.recommendations[0].location
 
-    resolved_city = state.get("selected_city")
+    resolved_city = state.get("selected_city") or state.get("selected_target_city")
+    mandatory_country = state.get("selected_target_country")
+    if strategy == "MANDATORY_TARGET_LOCATION" and mandatory_country and resolved_state:
+        resolved_country = infer_target_country(resolved_state, state=resolved_state, default="")
+        if resolved_country and resolved_country.lower() != mandatory_country.strip().lower():
+            raise AgentValidationError(
+                f"Target country mismatch in Strategy B: mandatory target is '{mandatory_country}', "
+                f"but resolved downstream target '{resolved_state}' maps to '{resolved_country}'."
+            )
     return lr_output, resolved_state, resolved_city
 
 

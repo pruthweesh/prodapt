@@ -94,6 +94,18 @@ export const apiClient = axios.create({
   },
 })
 
+apiClient.interceptors.request.use((config) => {
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
+    if (typeof config.headers.delete === 'function') {
+      config.headers.delete('Content-Type')
+    } else {
+      delete config.headers['Content-Type']
+      delete config.headers['content-type']
+    }
+  }
+  return config
+})
+
 let inflightRefreshPromise = null
 const AUTH_SKIP_REFRESH_PATHS = [
   '/api/auth/login',

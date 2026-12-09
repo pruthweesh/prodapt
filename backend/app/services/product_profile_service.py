@@ -19,7 +19,7 @@ import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from ..config.config import settings
@@ -215,6 +215,87 @@ class _LLMExtractedProductFields(BaseModel):
     detected_view_count: Optional[int] = None
     view_descriptions: List[str] = Field(default_factory=list)
     visual_limitations: List[str] = Field(default_factory=list)
+
+    @field_validator(
+        "product_name",
+        "brand_name",
+        "company_name",
+        "origin_country",
+        "origin_location",
+        "category",
+        "subcategory",
+        "description",
+        "package_size",
+        "dimensions",
+        "weight",
+        "currency",
+        "production_capacity",
+        "minimum_order_quantity",
+        "lead_time",
+        "distribution_model",
+        "sales_channels",
+        "export_info",
+        "target_customers",
+        "market_positioning",
+        "ingredient_proportions",
+        "nutritional_info",
+        "shelf_life",
+        "storage_conditions",
+        "manufacturing_info",
+        "packaging_materials",
+        "visible_label_text",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_optional_str(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, (list, tuple)):
+            parts = [str(item).strip() for item in v if item is not None and str(item).strip()]
+            return ", ".join(parts) or None
+        s = str(v).strip()
+        return s or None
+
+    @field_validator("selling_price", "wholesale_price", "production_cost", mode="before")
+    @classmethod
+    def _coerce_optional_float(cls, v: Any) -> Optional[float]:
+        if v is None or isinstance(v, bool):
+            return None
+        if isinstance(v, (int, float)):
+            return float(v)
+        s = str(v).strip()
+        if not s:
+            return None
+        m = re.search(r"-?\d+(?:[.,]\d+)?", s.replace(",", ""))
+        if not m:
+            return None
+        try:
+            return float(m.group(0))
+        except ValueError:
+            return None
+
+    @field_validator(
+        "current_markets",
+        "competitors",
+        "ingredients_or_materials",
+        "allergens",
+        "certifications",
+        "dietary_attributes",
+        "visually_observed_attributes",
+        "visual_inferred_attributes",
+        "view_descriptions",
+        "visual_limitations",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_string_list(cls, v: Any) -> List[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            return [part.strip() for part in re.split(r"[,;\n]+", v) if part.strip()]
+        if isinstance(v, (list, tuple)):
+            return [str(item).strip() for item in v if item is not None and str(item).strip()]
+        return [str(v).strip()] if str(v).strip() else []
 
 
 def _utcnow() -> datetime:
@@ -809,16 +890,94 @@ def _clean_matched_kv_value(val: str) -> str:
     return cleaned[:400]
 
 
+def _is_non_spec_planning_section(heading: str) -> bool:
+    """Identify planning, strategy, adaptation, risk, or meta-rule sections that should not overwrite specs."""
+    low = (heading or "").strip().lower()
+    return bool(
+        re.search(
+            r"\b(?:read this first|document information|analysis contract|strategy\s*[ab]|"
+            r"adaptation|localized collection|known risks?|missing information|"
+            r"verification requirements|image gallery|appendix|product applications?|"
+            r"customer segments?|research|evidence area|final decision options)\b",
+            low,
+        )
+    )
+
+
+def _filter_product_spec_sections(text: str) -> str:
+    """Filter out planning/adaptation/missing-info sections while preserving all product/company/price sections."""
+    lines = text.splitlines()
+    kept: List[str] = []
+    skip_section = False
+    for line in lines:
+        s = line.strip()
+        if re.match(r"^(?:\d{1,2}\.\s+[A-Z]|READ THIS FIRST\b|PRODAPT\b.*ANALYSIS CONTRACT|Appendix\b)", s):
+            skip_section = _is_non_spec_planning_section(s)
+        if not skip_section:
+            kept.append(line)
+    filtered = "\n".join(kept).strip()
+    return filtered if len(filtered) >= 80 else text
+
+
+def _detect_document_illustrative_context(text: str) -> bool:
+    """Detect whether an uploaded source document declares itself fictional or illustrative."""
+    low = (text or "")[:6000].lower()
+    markers = (
+        "illustrative sample value",
+        "fictional test",
+        "fictional test dossier",
+        "fictional company",
+        "not a verified business record",
+        "invented illustrative data",
+        "illustrative data — not verified",
+        "illustrative data - not verified",
+    )
+    if any(m in low for m in markers):
+        return True
+    full_low = (text or "").lower()
+    return full_low.count("illustrative sample value") >= 2 or full_low.count("illustrative — not verified") >= 2
+
+
+def _classify_field_provenance(
+    *,
+    chosen_val: Any,
+    chosen_source: str,
+    manual_val: Any,
+    has_conflict: bool,
+    is_resolved: bool,
+    is_rejected: bool,
+    is_verified: bool,
+    is_illustrative: bool,
+) -> str:
+    """Classify extracted/confirmed values into explicit epistemic status labels."""
+    if has_conflict and not is_resolved and not is_rejected:
+        return "CONFLICTED"
+    if manual_val is not None or is_resolved or is_verified:
+        return "USER_CONFIRMED_FACT"
+    if chosen_val in (None, "", []):
+        return "UNKNOWN"
+    if is_illustrative:
+        return "ILLUSTRATIVE_SAMPLE_VALUE"
+    if chosen_source == "DOCUMENT":
+        return "SOURCE_DOCUMENT_ASSERTION"
+    if chosen_source == "IMAGE":
+        return "IMAGE_OBSERVED"
+    return "UNKNOWN"
+
+
 def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
     """Deterministic key-value, multi-currency financial, company, and technical attribute extraction."""
     out: Dict[str, Any] = {}
     if not text:
         return out
 
+    is_illustrative_doc = _detect_document_illustrative_context(text)
+    spec_text = _filter_product_spec_sections(text)
+
     sep = r"(?:\s*[:|]\s*|\s+-\s+)"
     name_m = re.search(
         rf"^(?:product\s*name|item\s*name|sku\s*name){sep}(.+)$",
-        text,
+        spec_text,
         flags=re.IGNORECASE | re.MULTILINE,
     )
     if name_m:
@@ -853,7 +1012,7 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
         "market_positioning": rf"^(?:(?:market|product|brand)\s*positioning){sep}(.+)$",
     }
     for field, pat in key_patterns.items():
-        m = re.search(pat, text, flags=re.IGNORECASE | re.MULTILINE)
+        m = re.search(pat, spec_text, flags=re.IGNORECASE | re.MULTILINE)
         if m:
             val = _clean_matched_kv_value(m.group(1))
             if val and not _TABLE_NOISE_VAL_RE.match(val):
@@ -861,7 +1020,7 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
 
     # Capture paragraph directly under "Product description" heading if not captured inline
     if "description" not in out:
-        desc_hdr = re.search(r"(?:^|\n)Product\s+description\s*\n+([^\n]{20,800})", text, flags=re.IGNORECASE)
+        desc_hdr = re.search(r"(?:^|\n)Product\s+description\s*\n+([^\n]{20,800})", spec_text, flags=re.IGNORECASE)
         if desc_hdr:
             out["description"] = desc_hdr.group(1).strip()[:800]
 
@@ -869,19 +1028,20 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
     if not out.get("origin_country") and isinstance(out.get("origin_location"), str):
         parts = [p.strip() for p in re.split(r"[,;()]", out["origin_location"]) if p.strip()]
         for part in reversed(parts):
-            if part.lower() in {
+            clean_p = re.sub(r"\([^)]*\)", "", part).strip()
+            if clean_p.lower() in {
                 "china", "india", "japan", "france", "indonesia", "germany", "italy",
                 "united states", "united kingdom", "vietnam", "thailand", "mexico",
                 "taiwan", "south korea", "ethiopia", "morocco", "estonia", "finland", "australia",
             }:
-                out["origin_country"] = part
+                out["origin_country"] = clean_p
                 break
 
     # Build combined dimensions if Total Height / Width / Depth appear separately without combined Product Dimensions
     if not out.get("dimensions"):
-        h_m = re.search(r"total\s*height\s*(?:[:|])\s*([^\n|]+)", text, re.I)
-        w_m = re.search(r"width\s*(?:[:|])\s*([^\n|]+)", text, re.I)
-        d_m = re.search(r"depth\s*(?:[:|])\s*([^\n|]+)", text, re.I)
+        h_m = re.search(r"total\s*height\s*(?:[:|])\s*([^\n|]+)", spec_text, re.I)
+        w_m = re.search(r"width\s*(?:[:|])\s*([^\n|]+)", spec_text, re.I)
+        d_m = re.search(r"depth\s*(?:[:|])\s*([^\n|]+)", spec_text, re.I)
         dim_parts = []
         if h_m:
             dim_parts.append(f"H: {h_m.group(1).strip().split('(')[0].strip()}")
@@ -901,7 +1061,7 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
         "current_markets": rf"^(?:current\s*(?:markets?|selling\s*regions?)|existing\s*market|primary\s*market){sep}(.+)$",
     }
     for field, pat in list_patterns.items():
-        for m in re.finditer(pat, text, flags=re.IGNORECASE | re.MULTILINE):
+        for m in re.finditer(pat, spec_text, flags=re.IGNORECASE | re.MULTILINE):
             raw_list_line = m.group(1).split("|")[0].strip()
             if not raw_list_line or _TABLE_NOISE_VAL_RE.match(raw_list_line) or raw_list_line.isdigit():
                 continue
@@ -912,13 +1072,13 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
 
     # Global currency detection baseline in document
     doc_curr: Optional[str] = None
-    curr_m = re.search(rf"\bCurrency\s*[:|]\s*{_CURRENCY_TOKEN_PAT}\b", text, re.IGNORECASE)
+    curr_m = re.search(rf"\bCurrency\s*[:|]\s*{_CURRENCY_TOKEN_PAT}\b", spec_text, re.IGNORECASE)
     if curr_m:
-        doc_curr = _normalize_currency_code(curr_m.group(1), context_text=text[:3000])
+        doc_curr = _normalize_currency_code(curr_m.group(1), context_text=spec_text[:3000])
     else:
-        any_curr_m = re.search(rf"\b(CNY|RMB|INR|USD|EUR|GBP|JPY|SGD|AED|AUD|CAD)\s+[0-9]", text, re.IGNORECASE)
+        any_curr_m = re.search(rf"\b(CNY|RMB|INR|USD|EUR|GBP|JPY|SGD|AED|AUD|CAD)\s+[0-9]", spec_text, re.IGNORECASE)
         if any_curr_m:
-            doc_curr = _normalize_currency_code(any_curr_m.group(1), context_text=text[:3000])
+            doc_curr = _normalize_currency_code(any_curr_m.group(1), context_text=spec_text[:3000])
 
     # 1. Retail / Selling price (explicitly match Retail / Current Selling Price / MRP before generic Price)
     retail_patterns = (
@@ -926,10 +1086,10 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
         rf"(?:selling\s*price|price)\s*[:|]\s*[^\n]*?\bRetail\s*[: ]*{_CURRENCY_TOKEN_PAT}?\s*{_NUM_WITH_COMMAS_PAT}",
     )
     for rpat in retail_patterns:
-        rm = re.search(rpat, text, flags=re.IGNORECASE)
+        rm = re.search(rpat, spec_text, flags=re.IGNORECASE)
         if rm:
             curr_raw, num_raw = rm.group(1), rm.group(2)
-            amt, curr_norm = _parse_money_match(curr_raw, num_raw, context_text=text[:3000])
+            amt, curr_norm = _parse_money_match(curr_raw, num_raw, context_text=spec_text[:3000])
             if amt is not None:
                 out["base_price"] = amt
                 if curr_norm:
@@ -940,11 +1100,11 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
     if "base_price" not in out:
         pm = re.search(
             rf"^(?!.*wholesale).*\bprice\s*(?:[:|]|\s+-\s+)\s*{_CURRENCY_TOKEN_PAT}?\s*{_NUM_WITH_COMMAS_PAT}",
-            text,
+            spec_text,
             flags=re.IGNORECASE | re.MULTILINE,
         )
         if pm:
-            amt, curr_norm = _parse_money_match(pm.group(1), pm.group(2), context_text=text[:3000])
+            amt, curr_norm = _parse_money_match(pm.group(1), pm.group(2), context_text=spec_text[:3000])
             if amt is not None:
                 out["base_price"] = amt
                 if curr_norm:
@@ -953,11 +1113,11 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
     # 2. Wholesale price
     wm = re.search(
         rf"(?:selling\s*price\s*\(\s*wholesale\s*\)|wholesale\s*(?:price)?)\s*(?:[:|]|\s+-\s+)?\s*{_CURRENCY_TOKEN_PAT}?\s*{_NUM_WITH_COMMAS_PAT}",
-        text,
+        spec_text,
         flags=re.IGNORECASE,
     )
     if wm:
-        amt, curr_norm = _parse_money_match(wm.group(1), wm.group(2), context_text=text[:3000])
+        amt, curr_norm = _parse_money_match(wm.group(1), wm.group(2), context_text=spec_text[:3000])
         if amt is not None:
             out["wholesale_price"] = amt
             if curr_norm and "currency" not in out:
@@ -966,11 +1126,11 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
     # 3. Manufacturing / Production Cost / COGS
     cm = re.search(
         rf"(?:total\s+manufacturing\s*cost\s*(?:per\s*unit)?|manufacturing\s*cost|production\s*cost|unit\s*cost|cogs)\s*(?:[:|]|\s+-\s+)?\s*{_CURRENCY_TOKEN_PAT}?\s*{_NUM_WITH_COMMAS_PAT}",
-        text,
+        spec_text,
         flags=re.IGNORECASE,
     )
     if cm:
-        amt, curr_norm = _parse_money_match(cm.group(1), cm.group(2), context_text=text[:3000])
+        amt, curr_norm = _parse_money_match(cm.group(1), cm.group(2), context_text=spec_text[:3000])
         if amt is not None:
             out["production_cost"] = amt
             if curr_norm and "currency" not in out:
@@ -979,9 +1139,17 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
     if doc_curr and "currency" not in out:
         out["currency"] = doc_curr
 
-    # Extract meaningful domain-specific custom attributes without polluting with table headers
+    _META_NOISE_KEYS = {
+        "all_cny_figures", "all_values", "label", "unknown", "fictional_illustrative",
+        "company_stated", "external_research", "visual_observation", "never_collapse_these_distinctions",
+        "objective", "limitation", "limitations", "hypothesis", "mandatory_target", "mandatory_target_location",
+        "product", "required", "appendix", "document_purpose", "expansion_objective", "expansion_questions",
+        "warranty_considerations", "design_identity_disclosure", "custom_attributes",
+    }
+
+    # Extract meaningful domain-specific custom attributes without polluting with prose or planning headers
     custom_attrs: Dict[str, Any] = {}
-    for line in text.splitlines():
+    for line in spec_text.splitlines():
         stripped = line.strip()
         if not stripped or re.match(r"^\[(?:Page|Table|Sheet|Header|Footer)\b", stripped, flags=re.IGNORECASE):
             continue
@@ -989,14 +1157,13 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
         if not kv_m:
             continue
         raw_key = kv_m.group(1).strip()
-        if len(raw_key.split()) > 5:
+        if len(raw_key.split()) > 4:
             continue
         norm_key = _normalize_custom_attr_key(raw_key)
-        if not norm_key or norm_key in _CANONICAL_AND_IGNORE_KV_KEYS or norm_key in out:
+        if not norm_key or norm_key in _CANONICAL_AND_IGNORE_KV_KEYS or norm_key in _META_NOISE_KEYS or norm_key in out:
             continue
         raw_val_part = kv_m.group(2).strip()
         if "|" in raw_val_part and len([p for p in raw_val_part.split("|") if p.strip()]) >= 3:
-            # Skip multi-column ledger/header rows like "Material | Category | Origin | Notes"
             first_cell = raw_val_part.split("|")[0].strip().lower()
             if first_cell in {"date", "category", "status", "purpose and process", "needs / motivation", "caption (to be added when image exists)"}:
                 continue
@@ -1006,12 +1173,14 @@ def _heuristic_extract_from_text(text: str) -> Dict[str, Any]:
             and not val.startswith("//")
             and not _TABLE_NOISE_VAL_RE.match(val)
             and not val.lower().startswith("unknown — requires")
+            and not val.lower().startswith("unknown - requires")
         ):
             custom_attrs[norm_key] = val
 
     if custom_attrs:
         out["custom_attributes"] = custom_attrs
 
+    out["_doc_is_illustrative"] = is_illustrative_doc
     return out
 
 
@@ -1040,7 +1209,7 @@ def _select_document_windows(text: str, window_chars: int = 6000, max_windows: i
 
 
 def _llm_extract_document_fields(text: str, filename: str) -> Optional[Dict[str, Any]]:
-    windows = _select_document_windows(text, window_chars=6000, max_windows=3)
+    windows = _select_document_windows(text, window_chars=3200, max_windows=2)
     if not windows:
         return None
     merged_mapped: Dict[str, Any] = {}
@@ -1971,6 +2140,11 @@ def extract_and_consolidate_profile(
         confidence = meta_info.get("confidence") or (0.78 if src_kind == "IMAGE" else 0.72)
         extracted_at = meta_info.get("extracted_at") or (asset.created_at.isoformat() if asset.created_at else None)
 
+        doc_is_illustrative = bool(
+            raw_fields.get("_doc_is_illustrative")
+            or meta_info.get("is_illustrative_document")
+            or _detect_document_illustrative_context(asset.extracted_text or "")
+        )
         for field_key, raw_val in raw_fields.items():
             if str(field_key).startswith("_"):
                 continue
@@ -1989,6 +2163,7 @@ def extract_and_consolidate_profile(
                             "extraction_method": method,
                             "confidence": confidence,
                             "extracted_at": extracted_at,
+                            "is_illustrative": doc_is_illustrative,
                         }
                     )
                 continue
@@ -2004,6 +2179,7 @@ def extract_and_consolidate_profile(
                     "extraction_method": method,
                     "confidence": confidence,
                     "extracted_at": extracted_at,
+                    "is_illustrative": doc_is_illustrative,
                 }
             )
 
@@ -2121,6 +2297,17 @@ def extract_and_consolidate_profile(
             extraction_method=chosen_cand.get("extraction_method"),
         )
 
+        is_illustrative_val = bool(chosen_cand.get("is_illustrative")) and manual_val is None and not is_verified
+        prov_classification = _classify_field_provenance(
+            chosen_val=chosen_val,
+            chosen_source=chosen_source,
+            manual_val=manual_val,
+            has_conflict=has_conflict,
+            is_resolved=is_resolved,
+            is_rejected=is_rejected,
+            is_verified=is_verified,
+            is_illustrative=is_illustrative_val,
+        )
         consolidated_fields[field_key] = {
             "field": field_key,
             "label": label,
@@ -2128,6 +2315,8 @@ def extract_and_consolidate_profile(
             "source": chosen_source,
             "provenance_tier": provenance_tier,
             "authoritative_provenance": auth_provenance,
+            "provenance_classification": prov_classification,
+            "is_illustrative": is_illustrative_val,
             "verified": is_verified,
             "rejected": is_rejected,
             "asset_id": chosen_cand.get("asset_id"),
@@ -2225,6 +2414,17 @@ def extract_and_consolidate_profile(
             verified=is_verified,
             extraction_method=chosen_cand.get("extraction_method"),
         )
+        is_illustrative_custom = bool(chosen_cand.get("is_illustrative")) and manual_val is None and not is_verified
+        custom_prov_class = _classify_field_provenance(
+            chosen_val=chosen_val,
+            chosen_source=chosen_source,
+            manual_val=manual_val,
+            has_conflict=has_conflict,
+            is_resolved=is_resolved,
+            is_rejected=is_rejected,
+            is_verified=is_verified,
+            is_illustrative=is_illustrative_custom,
+        )
         consolidated_custom[ck] = {
             "key": ck,
             "label": label,
@@ -2232,6 +2432,8 @@ def extract_and_consolidate_profile(
             "source": chosen_source,
             "provenance_tier": provenance_tier,
             "authoritative_provenance": auth_provenance,
+            "provenance_classification": custom_prov_class,
+            "is_illustrative": is_illustrative_custom,
             "verified": is_verified,
             "rejected": is_rejected,
             "asset_id": chosen_cand.get("asset_id"),
@@ -2253,13 +2455,16 @@ def extract_and_consolidate_profile(
 
     impacted_analyses = _compute_impacted_analyses(consolidated_fields, contradictions, assets)
 
-    def _money_entry(amt_val: Any, curr_val: Optional[str]) -> Dict[str, Any]:
+    def _money_entry(amt_val: Any, curr_val: Optional[str], field_entry: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         num_val = None
         if amt_val is not None:
             try:
                 num_val = float(Decimal(str(amt_val)))
             except Exception:
                 num_val = None
+        prov_cls = (field_entry or {}).get("provenance_classification") or (
+            "ILLUSTRATIVE_SAMPLE_VALUE" if (field_entry or {}).get("is_illustrative") else "UNKNOWN"
+        )
         return {
             "original_amount": num_val,
             "original_currency": curr_val if num_val is not None else None,
@@ -2268,15 +2473,21 @@ def extract_and_consolidate_profile(
             "exchange_rate_source": None,
             "conversion_date": None,
             "conversion_status": "UNAVAILABLE_NO_LIVE_FX" if num_val is not None else "NOT_APPLICABLE",
+            "is_illustrative": bool((field_entry or {}).get("is_illustrative")),
+            "provenance_classification": prov_cls if num_val is not None else "UNKNOWN",
+            "verified": bool((field_entry or {}).get("verified")),
         }
 
     eff_currency = (
         (consolidated_fields.get("currency") or {}).get("value")
         or (product.currency if (meta.get("manual_currency") or product.base_price is not None) else None)
     )
-    mfg_cost_val = (consolidated_fields.get("production_cost") or {}).get("value")
-    wholesale_val = (consolidated_fields.get("wholesale_price") or {}).get("value")
-    retail_val = (consolidated_fields.get("base_price") or {}).get("value")
+    mfg_field = consolidated_fields.get("production_cost") or {}
+    whs_field = consolidated_fields.get("wholesale_price") or {}
+    ret_field = consolidated_fields.get("base_price") or {}
+    mfg_cost_val = mfg_field.get("value")
+    wholesale_val = whs_field.get("value")
+    retail_val = ret_field.get("value")
 
     def _safe_diff(a: Any, b: Any) -> Optional[float]:
         try:
@@ -2286,9 +2497,12 @@ def extract_and_consolidate_profile(
             pass
         return None
 
-    mfg_entry = _money_entry(mfg_cost_val, eff_currency)
-    whs_entry = _money_entry(wholesale_val, eff_currency)
-    ret_entry = _money_entry(retail_val, eff_currency)
+    mfg_entry = _money_entry(mfg_cost_val, eff_currency, mfg_field)
+    whs_entry = _money_entry(wholesale_val, eff_currency, whs_field)
+    ret_entry = _money_entry(retail_val, eff_currency, ret_field)
+    financial_is_illustrative = any(
+        e.get("is_illustrative") for e in (mfg_entry, whs_entry, ret_entry) if e.get("original_amount") is not None
+    )
     commercial_financials: Dict[str, Any] = {
         "currency": eff_currency,
         "manufacturing_cost": mfg_entry,
@@ -2298,6 +2512,8 @@ def extract_and_consolidate_profile(
         "wholesale_price_amount": whs_entry.get("original_amount"),
         "retail_price_amount": ret_entry.get("original_amount"),
         "selling_price_amount": ret_entry.get("original_amount"),
+        "is_illustrative": financial_is_illustrative,
+        "provenance_classification": "ILLUSTRATIVE_SAMPLE_VALUE" if financial_is_illustrative else "SOURCE_DOCUMENT_ASSERTION",
         "production_capacity": (consolidated_fields.get("production_capacity") or {}).get("value"),
         "minimum_order_quantity": (consolidated_fields.get("minimum_order_quantity") or {}).get("value"),
         "lead_time": (consolidated_fields.get("lead_time") or {}).get("value"),
@@ -2305,6 +2521,7 @@ def extract_and_consolidate_profile(
             "wholesale_minus_manufacturing": _safe_diff(wholesale_val, mfg_cost_val),
             "retail_minus_manufacturing": _safe_diff(retail_val, mfg_cost_val),
             "retail_minus_wholesale": _safe_diff(retail_val, wholesale_val),
+            "is_illustrative": financial_is_illustrative,
             "note": (
                 "Raw arithmetic spread in original currency only; excludes export packaging uplift, inland/ocean freight, "
                 "insurance, customs duties, local transport, warehousing, installation, channel margins, and returns."
@@ -2331,6 +2548,7 @@ def extract_and_consolidate_profile(
     chosen_model_names: List[str] = []
     chosen_providers: List[str] = []
     img_statuses: List[str] = []
+    view_panel_summary: List[Dict[str, Any]] = []
 
     for a in assets:
         af = dict(a.extracted_fields or {})
@@ -2380,6 +2598,30 @@ def extract_and_consolidate_profile(
                 vis_diffs.extend(struct_obs.get("differences_between_views") or [])
                 vis_variants.extend(struct_obs.get("possible_product_variants") or [])
 
+            raw_vrs = list(va.get("view_results") or [])
+            compact_vrs: List[Dict[str, Any]] = []
+            for vr in raw_vrs:
+                if not isinstance(vr, dict):
+                    continue
+                obs = vr.get("observation") if isinstance(vr.get("observation"), dict) else {}
+                compact_vr = {
+                    "image_filename": a.original_filename,
+                    "panel_index": vr.get("panel_index") or vr.get("view_index"),
+                    "panel_label": vr.get("panel_label") or vr.get("view_label"),
+                    "detected_header": vr.get("detected_header"),
+                    "status": vr.get("status"),
+                    "cached": bool(vr.get("cached")),
+                    "summary": (
+                        obs.get("object_identity_and_category")
+                        or obs.get("shape_and_structure")
+                        or obs.get("material_appearance")
+                        or ""
+                    )[:160],
+                    "error": vr.get("error"),
+                }
+                compact_vrs.append(compact_vr)
+                view_panel_summary.append(compact_vr)
+
             img_manifests.append(
                 {
                     "image_id": str(a.id),
@@ -2400,6 +2642,7 @@ def extract_and_consolidate_profile(
                     "vision_analysis_status": p_status if a.vision_used else ("PROCESSING_FAILED" if ast_status == "FAILED" else "VISION_UNAVAILABLE"),
                     "reprocessable": not bool(a.vision_used) and ast_status != "FAILED",
                     "errors_or_limitations": a.extraction_error,
+                    "view_results": compact_vrs,
                 }
             )
 
@@ -2495,6 +2738,7 @@ def extract_and_consolidate_profile(
         "processing_provider": ", ".join(chosen_providers) if chosen_providers else "none",
         "treated_as_single_coherent_product": multi_view_same_product,
         "image_manifest": img_manifests,
+        "view_panel_summary": view_panel_summary,
         "duplicate_images": duplicate_images,
         "duplicate_views": duplicate_views_all,
         "direct_visual_observations": list(dict.fromkeys(vis_observed)),

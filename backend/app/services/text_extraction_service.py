@@ -152,6 +152,56 @@ def _ensure_meaningful_text(normalized: str, *, source_label: str) -> None:
         raise ExtractionError(f"{source_label} contains no meaningful extractable text.")
 
 
+def _normalize_pdf_layout_page(raw_layout_text: str) -> Tuple[str, int, int, List[str]]:
+    """Reconstruct multi-column table rows and section headings from pypdf layout text."""
+    lines = raw_layout_text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    rebuilt: List[str] = []
+    headings: List[str] = []
+    table_count = 0
+    cell_count = 0
+    in_table = False
+    prev_was_two_col = False
+
+    for raw_line in lines:
+        cleaned_line = _CONTROL_CHAR_RE.sub("", raw_line).rstrip()
+        stripped = cleaned_line.strip()
+        if not stripped:
+            if rebuilt and rebuilt[-1] != "":
+                rebuilt.append("")
+            in_table = False
+            prev_was_two_col = False
+            continue
+
+        leading_spaces = len(cleaned_line) - len(cleaned_line.lstrip(" "))
+        # Split horizontal table gaps (>= 3 spaces)
+        cells = [c.strip() for c in re.split(r" {3,}", stripped) if c.strip()]
+        if len(cells) >= 2:
+            if not in_table:
+                table_count += 1
+                in_table = True
+            cell_count += len(cells)
+            rebuilt.append(" | ".join(cells))
+            prev_was_two_col = True
+            continue
+
+        # Continuation of a wrapped right-hand cell inside a 2+ column table
+        if prev_was_two_col and leading_spaces >= 24 and rebuilt:
+            # Join wrapped text onto the active right column
+            rebuilt[-1] = f"{rebuilt[-1]} {stripped}"
+            continue
+
+        in_table = False
+        prev_was_two_col = False
+        single = _HORIZONTAL_SPACE_RE.sub(" ", stripped).strip()
+        if re.match(r"^(?:\d{1,2}\.\s+[A-Z]|READ THIS FIRST\b|PRODAPT\b|Appendix:)", single):
+            headings.append(single[:120])
+        rebuilt.append(single)
+
+    joined = "\n".join(rebuilt)
+    joined = _MULTI_NEWLINE_RE.sub("\n\n", joined).strip()
+    return joined, table_count, cell_count, headings
+
+
 def _extract_pdf(content: bytes) -> ExtractedDocument:
     try:
         reader = PdfReader(io.BytesIO(content))
@@ -174,10 +224,24 @@ def _extract_pdf(content: bytes) -> ExtractedDocument:
     warnings: List[str] = []
     ocr_statuses: List[str] = []
     has_images = False
+    total_table_count = 0
+    total_cell_count = 0
+    all_headings: List[str] = []
+    first_lines: List[str] = []
 
     for idx, page in enumerate(reader.pages, start=1):
+        used_layout = False
+        raw_layout = ""
         try:
-            page_text = page.extract_text() or ""
+            raw_layout = page.extract_text(extraction_mode="layout") or ""
+        except Exception:
+            raw_layout = ""
+        try:
+            if raw_layout and _MEANINGFUL_TEXT_RE.search(raw_layout):
+                page_text = raw_layout
+                used_layout = True
+            else:
+                page_text = page.extract_text() or ""
         except Exception:
             failed_pages.append(idx)
             warnings.append(f"Page {idx} text extraction raised an error.")
@@ -211,7 +275,14 @@ def _extract_pdf(content: bytes) -> ExtractedDocument:
         except Exception:
             pass
 
-        normalized_page = normalize_extracted_text(page_text)
+        if used_layout:
+            normalized_page, p_tables, p_cells, p_headings = _normalize_pdf_layout_page(page_text)
+            total_table_count += p_tables
+            total_cell_count += p_cells
+            all_headings.extend(p_headings)
+        else:
+            normalized_page = normalize_extracted_text(page_text)
+
         if not normalized_page and page_image_bytes:
             ocr_parts: List[str] = []
             for img_bytes in page_image_bytes:
@@ -224,12 +295,16 @@ def _extract_pdf(content: bytes) -> ExtractedDocument:
                 warnings.append(f"Page {idx} required OCR text extraction.")
 
         if normalized_page:
+            non_empty_lines = [ln.strip() for ln in normalized_page.splitlines() if ln.strip()]
+            if non_empty_lines:
+                first_lines.append(non_empty_lines[0])
             pages.append((idx, normalized_page))
             processed_pages.append(idx)
         else:
             empty_pages.append(idx)
             warnings.append(f"Page {idx} yielded no extractable text.")
 
+    repeating_headers = sum(1 for ln in first_lines if first_lines.count(ln) >= 2) if len(first_lines) > 1 else 0
     combined = normalize_extracted_text("\n\n".join(text for _, text in pages))
     ocr_status = (
         "APPLIED"
@@ -253,9 +328,11 @@ def _extract_pdf(content: bytes) -> ExtractedDocument:
         failed_units=failed_pages,
         extracted_text_sections=len(pages),
         extracted_paragraph_count=para_count,
-        extracted_table_count=0,
-        extracted_cell_count=0,
+        extracted_table_count=total_table_count,
+        extracted_cell_count=total_cell_count,
         embedded_images=embedded_images,
+        headers_footers_count=repeating_headers,
+        section_headings=all_headings,
         ocr_status=ocr_status,
         warnings=warnings,
         unsupported_content=unsup_items,

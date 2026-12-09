@@ -42,6 +42,7 @@ class PipelineState(TypedDict, total=False):
     """Typed LangGraph state supporting parallel fan-out/fan-in and scoped reruns."""
 
     job_id: str
+    analysis_run_id: str
     product_id: str
     request_id: Optional[str]
     execution_mode: str  # full | rerun | retry
@@ -50,10 +51,16 @@ class PipelineState(TypedDict, total=False):
 
     product_input: Dict[str, Any]
     unified_context: Optional[Dict[str, Any]]
+    product_context_version: Optional[str]
+    source_document_ids: List[str]
+    image_asset_ids: List[str]
     expansion_strategy: Optional[str]
     allow_ai_discovery: bool
     selected_locations: List[Dict[str, Any]]
     target_locations: List[str]
+    selected_target_country: Optional[str]
+    selected_target_region: Optional[str]
+    selected_target_city: Optional[str]
     selected_state: Optional[str]
     selected_city: Optional[str]
     active_execution_agents: Optional[List[str]]
