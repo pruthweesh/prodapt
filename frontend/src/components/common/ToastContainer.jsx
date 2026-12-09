@@ -3,17 +3,17 @@ import { useWorkspace } from '../../context/WorkspaceContext'
 
 const TOAST_STYLES = {
   success: {
-    container: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    container: 'border-emerald-200/90 bg-emerald-50/95 text-emerald-900',
     icon: CheckCircle2,
     iconColor: 'text-emerald-600',
   },
   error: {
-    container: 'border-rose-200 bg-rose-50 text-rose-900',
+    container: 'border-rose-200/90 bg-rose-50/95 text-rose-900',
     icon: AlertTriangle,
     iconColor: 'text-rose-600',
   },
   info: {
-    container: 'border-[#B7DFCE] bg-[#E8F5EF] text-[#07372F]',
+    container: 'border-[#B7DFCE] bg-[#E8F5EF]/95 text-[#07372F]',
     icon: Info,
     iconColor: 'text-[#087A5B]',
   },
@@ -34,7 +34,7 @@ export function ToastContainer() {
         return (
           <div
             key={toast.id}
-            className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm shadow-lg ${cfg.container}`}
+            className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm shadow-lg backdrop-blur-md animate-fade-up ${cfg.container}`}
           >
             <Icon className={`mt-0.5 size-4 shrink-0 ${cfg.iconColor}`} aria-hidden="true" />
             <span className="flex-1">{toast.message}</span>
@@ -42,7 +42,7 @@ export function ToastContainer() {
               type="button"
               onClick={() => dismissToast(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded p-0.5 opacity-70 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-[#087A5B]/40"
+              className="rounded-md p-0.5 opacity-70 transition hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-[#087A5B]/40"
             >
               <X className="size-3.5" />
             </button>

@@ -16,8 +16,10 @@ import { AnalysisRunSelect } from '../components/common/AnalysisRunSelect'
 import { InfoPopover, METRIC_INFO_COPY } from '../components/common/InfoPopover'
 import { formatAnalysisRunName, formatRunSubtitle } from '../utils/formatters'
 import { StatusBadge } from '../components/common/StatusBadge'
+import { AgentWorkflowVisualizer } from '../components/agents/AgentWorkflowVisualizer'
 import { StrategyResultsView } from '../components/expansion/StrategyResultsView'
 import { InteractiveLocationPicker } from '../components/map/InteractiveLocationPicker'
+import { SpringInteractive } from '../components/motion/MotionPrimitives'
 import { useWorkspace } from '../context/WorkspaceContext'
 import { usePipelinePolling } from '../hooks/usePipelinePolling'
 
@@ -169,6 +171,7 @@ export function MarketExpansionPage() {
     <div className="space-y-6">
       {/* Guided Progress Bar */}
       <Card
+        hud
         title="Guided Market Expansion"
         subtitle="Answer where to expand or how to adapt your product for a chosen launch market"
         action={
@@ -218,6 +221,7 @@ export function MarketExpansionPage() {
 
       {/* Step 1: Product Selection & Profile Confirmation Status */}
       <Card
+        hud
         title="Step 1 — Select Product Profile"
         subtitle="Use a confirmed product profile for higher accuracy across market and localization checks"
       >
@@ -342,6 +346,7 @@ export function MarketExpansionPage() {
       {/* Step 3: Interactive Location Selection */}
       {strategy && (
         <Card
+          hud
           title={
             strategy === 'DISCOVER_BEST_MARKETS'
               ? 'Step 3 — Preferred Expansion Regions (Optional)'
@@ -386,19 +391,21 @@ export function MarketExpansionPage() {
                 ? 'Ranks supported markets strictly using available evidence without fabricating demand.'
                 : 'Generates localized taste, packaging, pricing, marketing, and compliance guidance.'}
             </span>
-            <button
-              type="button"
-              disabled={starting || !selectedProductId}
-              onClick={handleRunAnalysis}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#087A5B] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#06634A] disabled:opacity-60"
-            >
-              <Play className="size-4" />
-              {starting
-                ? 'Starting Analysis…'
-                : strategy === 'DISCOVER_BEST_MARKETS'
-                  ? 'Run Market Discovery'
-                  : 'Run Target Location Analysis'}
-            </button>
+            <SpringInteractive>
+              <button
+                type="button"
+                disabled={starting || !selectedProductId}
+                onClick={handleRunAnalysis}
+                className="btn-primary hud-sheen inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60"
+              >
+                <Play className="size-4" />
+                {starting
+                  ? 'Starting Analysis…'
+                  : strategy === 'DISCOVER_BEST_MARKETS'
+                    ? 'Run Market Discovery'
+                    : 'Run Target Location Analysis'}
+              </button>
+            </SpringInteractive>
           </div>
         </Card>
       )}
@@ -406,6 +413,7 @@ export function MarketExpansionPage() {
       {/* Step 4: Live Analysis Status */}
       {activeJobId && (
         <Card
+          hud
           title={formatAnalysisRunName(statusData || jobs.find((j) => j.job_id === activeJobId) || { job_id: activeJobId, product_id: selectedProductId, expansion_strategy: effectiveStrategy }, products)}
           subtitle={statusData ? formatRunSubtitle(statusData) : `Analysis run progress`}
           action={statusData && <StatusBadge value={statusData.status} />}
@@ -437,6 +445,14 @@ export function MarketExpansionPage() {
                   style={{ width: `${Math.max(8, completedCount * 10)}%` }}
                 />
               </div>
+              <AgentWorkflowVisualizer
+                agentStatuses={Object.fromEntries([
+                  ...(statusData?.pipeline_metadata?.completed_agents || []).map((a) => [a, 'COMPLETED']),
+                  ...(statusData?.pipeline_metadata?.failed_agents || []).map((a) => [a, 'FAILED']),
+                  ...(statusData?.pipeline_metadata?.skipped_agents || []).map((a) => [a, 'SKIPPED']),
+                ])}
+                currentStage={statusData?.current_stage || null}
+              />
               {statusData.error_message && <ErrorBanner message={statusData.error_message} />}
             </div>
           ) : null}

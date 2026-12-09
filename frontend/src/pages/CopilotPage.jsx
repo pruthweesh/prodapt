@@ -126,23 +126,28 @@ function MessageBubble({ message }) {
   const isStreamingEmpty = !isUser && message.isStreaming && !message.content
 
   return (
-    <div className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
+    <div className={`flex gap-3 animate-fade-up ${isUser ? 'justify-end' : 'justify-start'}`}>
       {!isUser && (
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#087A5B] text-white">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087A5B] to-[#0D9488] text-white shadow-xs">
           <Bot className="size-4" aria-hidden="true" />
         </div>
       )}
       <div
         className={`max-w-3xl rounded-2xl px-4 py-3 text-sm shadow-xs ${
           isUser
-            ? 'bg-[#087A5B] text-white'
-            : 'border border-[#DCE8E1] bg-[#F5FAF7] text-[#172923]'
+            ? 'bg-gradient-to-br from-[#087A5B] to-[#0B8068] text-white'
+            : 'border border-[#D8E6DF] bg-[#F5FAF7]/90 text-[#172923]'
         }`}
       >
         {isStreamingEmpty ? (
           <div className="flex items-center gap-2 py-0.5 text-xs font-medium text-[#64756D]">
             <Loader2 className="size-3.5 animate-spin text-[#087A5B]" aria-hidden="true" />
             <span>Thinking…</span>
+            <span className="inline-flex gap-1" aria-hidden="true">
+              <span className="size-1.5 rounded-full bg-[#087A5B]/60 animate-bounce" />
+              <span className="size-1.5 rounded-full bg-[#087A5B]/60 animate-bounce [animation-delay:120ms]" />
+              <span className="size-1.5 rounded-full bg-[#087A5B]/60 animate-bounce [animation-delay:240ms]" />
+            </span>
           </div>
         ) : (
           <MarkdownMessage content={message.content} isUser={isUser} />
@@ -620,7 +625,7 @@ export function CopilotPage() {
       </div>
 
       {/* Context Selector Bar */}
-      <Card>
+      <Card hud>
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <label
@@ -749,13 +754,13 @@ export function CopilotPage() {
       {/* Main Split Workspace */}
       <div className="grid gap-4 lg:grid-cols-12">
         <aside className="hidden lg:col-span-3 lg:block">
-          <div className="h-[580px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="hud-panel hud-corners h-[580px] overflow-hidden rounded-xl shadow-xs">
             {sidebarContent}
           </div>
         </aside>
 
         <section className="lg:col-span-9">
-          <div className="flex h-[580px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="hud-panel hud-corners flex h-[580px] flex-col overflow-hidden rounded-xl shadow-xs">
             {/* Chat Header */}
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
               <div className="flex items-center gap-2 text-xs text-[#64756D]">
@@ -784,24 +789,24 @@ export function CopilotPage() {
                   Loading conversation history…
                 </div>
               ) : messages.length === 0 ? (
-                <div className="mx-auto max-w-xl py-8 text-center">
-                  <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-[#E8F5EF] text-[#087A5B]">
+                <div className="mx-auto max-w-xl py-8 text-center animate-fade-up">
+                  <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#E8F5EF] to-[#c9eadc] text-[#087A5B] shadow-xs">
                     <Sparkles className="size-6" aria-hidden="true" />
                   </div>
-                  <h3 className="mt-3 text-base font-semibold text-[#07372F]">
+                  <h3 className="mt-3 text-base font-bold text-[#07372F]">
                     Ask Prodapt AI Copilot
                   </h3>
                   <p className="mt-1 text-sm text-[#64756D]">
-                    Discuss any product idea, compare states, refine packaging or pricing, or explore your analysis results.
+                    Discuss any product idea, compare target countries or regions, refine packaging or pricing, or explore your analysis results.
                   </p>
-                  <div className="mt-5 grid gap-2 text-left sm:grid-cols-2">
+                  <div className="mt-5 grid gap-2.5 text-left sm:grid-cols-2">
                     {EXAMPLE_QUESTIONS.map((q) => (
                       <button
                         key={q}
                         type="button"
                         onClick={() => submitMessage(q)}
                         disabled={sending}
-                        className="rounded-lg border border-[#DCE8E1] bg-[#F5FAF7] px-3 py-2 text-xs font-medium text-[#172923] transition-colors hover:border-[#087A5B] hover:bg-[#E8F5EF] hover:text-[#07372F]"
+                        className="rounded-xl border border-[#D8E6DF] bg-[#F5FAF7] px-3.5 py-2.5 text-xs font-medium text-[#172923] transition-all hover:-translate-y-0.5 hover:border-[#087A5B] hover:bg-[#E8F5EF] hover:text-[#07372F] hover:shadow-2xs"
                       >
                         {q}
                       </button>
@@ -818,7 +823,7 @@ export function CopilotPage() {
             {/* Composer */}
             <form
               onSubmit={handleFormSubmit}
-              className="border-t border-slate-200 bg-slate-50/70 p-3"
+              className="border-t border-[#D8E6DF] bg-slate-50/75 p-3 sm:p-4"
             >
               <div className="flex items-end gap-2">
                 <div className="flex-1">
@@ -835,9 +840,9 @@ export function CopilotPage() {
                     placeholder={
                       hasContext
                         ? 'Ask about target markets, pricing, packaging, competitors, or your analysis…'
-                        : 'Ask anything about launching a product in India…'
+                        : 'Ask anything about launching or adapting a product in international or regional markets…'
                     }
-                    className="w-full resize-none rounded-lg border border-[#cadbd2] bg-white px-3 py-2 text-sm text-[#172923] placeholder:text-[#64756D]/70 focus:border-[#087A5B] focus:outline-none focus:ring-2 focus:ring-[#087A5B]/20 disabled:bg-slate-100"
+                    className="input-control w-full resize-none px-3.5 py-2 text-sm disabled:bg-slate-100"
                   />
                   <div className="mt-1 flex justify-between text-[11px] text-slate-400">
                     <span>Press Enter to send · Shift+Enter for new line</span>

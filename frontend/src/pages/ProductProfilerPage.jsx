@@ -7,12 +7,14 @@ import {
   Eye,
   FileText,
   Image as ImageIcon,
+  Maximize2,
   Pencil,
   Play,
   Plus,
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react'
 import { extractErrorMessage } from '../api/client'
 import {
@@ -136,6 +138,9 @@ export function ProductProfilerPage() {
   const [queuedDocs, setQueuedDocs] = useState([])
   const [uploadError, setUploadError] = useState(null)
   const [uploadingAssets, setUploadingAssets] = useState(false)
+  const [dragOverImages, setDragOverImages] = useState(false)
+  const [dragOverDocs, setDragOverDocs] = useState(false)
+  const [lightboxItem, setLightboxItem] = useState(null)
 
   // Consolidated extracted profile + review/confirm state
   const [profileSnapshot, setProfileSnapshot] = useState(null)
@@ -431,10 +436,9 @@ export function ProductProfilerPage() {
     }
   }
 
-  const handleImagePick = async (e) => {
+  const processSelectedImages = async (rawFiles) => {
     setUploadError(null)
-    const files = validateQueuedFiles(Array.from(e.target.files || []), IMAGE_EXTS)
-    e.target.value = ''
+    const files = validateQueuedFiles(Array.from(rawFiles || []), IMAGE_EXTS)
     if (!files.length) return
     const items = files.map((file) => ({
       id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
@@ -450,10 +454,15 @@ export function ProductProfilerPage() {
     }
   }
 
-  const handleDocPick = async (e) => {
-    setUploadError(null)
-    const files = validateQueuedFiles(Array.from(e.target.files || []), DOC_EXTS)
+  const handleImagePick = async (e) => {
+    const rawFiles = e.target.files
     e.target.value = ''
+    await processSelectedImages(rawFiles)
+  }
+
+  const processSelectedDocs = async (rawFiles) => {
+    setUploadError(null)
+    const files = validateQueuedFiles(Array.from(rawFiles || []), DOC_EXTS)
     if (!files.length) return
     const items = files.map((file) => ({
       id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
@@ -466,6 +475,12 @@ export function ProductProfilerPage() {
     } else {
       setQueuedDocs((prev) => [...prev, ...items])
     }
+  }
+
+  const handleDocPick = async (e) => {
+    const rawFiles = e.target.files
+    e.target.value = ''
+    await processSelectedDocs(rawFiles)
   }
 
   const handleDeleteSavedAsset = async (assetId) => {
@@ -1139,6 +1154,7 @@ export function ProductProfilerPage() {
         {inputMode !== 'manual' && (
         <div className={inputMode === 'documents' ? 'space-y-6 lg:col-span-12' : 'space-y-6 lg:col-span-5'}>
           <Card
+            hud
             title="Product Images & Label Photos"
             subtitle="Upload packaging front/back, ingredient labels, or appearance photos (PNG, JPG, WEBP <= 10 MB)"
           >
@@ -1148,117 +1164,256 @@ export function ProductProfilerPage() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Image type"
-                value={imageRole}
-                onChange={(e) => setImageRole(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Image type"
+                  value={imageRole}
+                  onChange={(e) => setImageRole(e.target.value)}
+                  className="input-control flex-1 px-2.5 py-1.5 text-xs"
+                >
+                  {IMAGE_ROLES.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#B7DFCE] bg-[#E8F5EF] px-3 py-1.5 text-xs font-semibold text-[#064B3C] transition hover:bg-[#d8efe4]">
+                  <ImageIcon className="size-3.5" />
+                  Add Images
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    onChange={handleImagePick}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              <div
+                data-testid="image-dropzone"
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragOverImages(true)
+                }}
+                onDragLeave={() => setDragOverImages(false)}
+                onDrop={async (e) => {
+                  e.preventDefault()
+                  setDragOverImages(false)
+                  await processSelectedImages(e.dataTransfer?.files)
+                }}
+                className={`rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-all ${
+                  dragOverImages
+                    ? 'border-[#087A5B] bg-[#E8F5EF]/80 scale-[1.01]'
+                    : 'border-[#D8E6DF] bg-[#F5FAF7]/65 hover:border-[#087A5B]/50'
+                }`}
               >
-                {IMAGE_ROLES.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#B7DFCE] bg-[#E8F5EF] px-3 py-1.5 text-xs font-semibold text-[#064B3C] hover:bg-[#d8efe4]">
-                <ImageIcon className="size-3.5" />
-                Add Images
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  multiple
-                  onChange={handleImagePick}
-                  className="sr-only"
-                />
-              </label>
+                <ImageIcon className="mx-auto mb-1.5 size-5 text-[#087A5B]" aria-hidden="true" />
+                <p className="font-medium text-[#07372F]">
+                  Drag &amp; drop product views or label photos here
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#64756D]">
+                  Supports single-angle &amp; multi-view grid sheets (PNG, JPG, WEBP up to 10 MB)
+                </p>
+              </div>
             </div>
 
             {(queuedImages.length > 0 || savedImages.length > 0) && (
               <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {queuedImages.map((qi) => (
-                  <div key={qi.id} className="rounded-lg border border-amber-200 bg-amber-50/40 p-2 text-xs">
+                  <div key={qi.id} className="group rounded-xl border border-amber-200 bg-amber-50/40 p-2 text-xs">
                     {qi.previewUrl && (
-                      <img
-                        src={qi.previewUrl}
-                        alt={qi.file.name}
-                        className="h-24 w-full rounded object-cover"
-                      />
+                      <div className="relative overflow-hidden rounded-lg">
+                        <img
+                          src={qi.previewUrl}
+                          alt={qi.file.name}
+                          className="h-24 w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setLightboxItem({ url: qi.previewUrl, name: qi.file.name, status: 'QUEUED' })}
+                          aria-label={`Inspect ${qi.file.name}`}
+                          className="absolute right-1.5 top-1.5 rounded-md bg-black/60 p-1 text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100"
+                        >
+                          <Maximize2 className="size-3" />
+                        </button>
+                      </div>
                     )}
                     <div className="mt-1.5 flex items-center justify-between gap-1">
                       <span className="truncate font-medium text-slate-700">{qi.file.name}</span>
                       <button
                         type="button"
                         aria-label={`Remove ${qi.file.name}`}
-                        onClick={() => setQueuedImages((prev) => prev.filter((x) => x.id !== qi.id))}
+                        onClick={() => {
+                          if (qi.previewUrl && typeof URL.revokeObjectURL === 'function') {
+                            URL.revokeObjectURL(qi.previewUrl)
+                          }
+                          setQueuedImages((prev) => prev.filter((x) => x.id !== qi.id))
+                        }}
                         className="text-rose-600 hover:text-rose-800"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
                     </div>
-                    <div className="text-[10px] text-amber-700">Queued ({qi.role}) — saves on Register</div>
+                    <div className="flex items-center justify-between text-[10px] text-amber-700">
+                      <span>Queued ({qi.role})</span>
+                      {qi.file?.size ? <span>{Math.max(1, Math.round(qi.file.size / 1024))} KB</span> : null}
+                    </div>
                   </div>
                 ))}
 
-                {savedImages.map((img) => (
-                  <div key={img.id} className="rounded-lg border border-slate-200 bg-white p-2 text-xs">
-                    <img
-                      src={getProductAssetContentUrl(createdProduct.id, img.id)}
-                      alt={img.original_filename}
-                      className="h-24 w-full rounded object-cover"
-                    />
-                    <div className="mt-1.5 flex items-center justify-between gap-1">
-                      <span className="truncate font-medium text-slate-800">{img.original_filename}</span>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${img.original_filename}`}
-                        onClick={() => handleDeleteSavedAsset(img.id)}
-                        className="text-rose-600 hover:text-rose-800"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                {savedImages.map((img) => {
+                  const imgUrl = getProductAssetContentUrl(createdProduct.id, img.id)
+                  return (
+                    <div key={img.id} className="group rounded-xl border border-slate-200 bg-white p-2 text-xs">
+                      <div className="relative overflow-hidden rounded-lg">
+                        <img
+                          src={imgUrl}
+                          alt={img.original_filename}
+                          className="h-24 w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxItem({
+                              url: imgUrl,
+                              name: img.original_filename,
+                              status: img.extraction_status,
+                            })
+                          }
+                          aria-label={`Inspect ${img.original_filename}`}
+                          className="absolute right-1.5 top-1.5 rounded-md bg-black/60 p-1 text-white opacity-0 transition group-hover:opacity-100 focus:opacity-100"
+                        >
+                          <Maximize2 className="size-3" />
+                        </button>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-1">
+                        <span className="truncate font-medium text-slate-800">{img.original_filename}</span>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${img.original_filename}`}
+                          onClick={() => handleDeleteSavedAsset(img.id)}
+                          className="text-rose-600 hover:text-rose-800"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between">
+                        <span className="text-[10px] text-slate-500">{img.role_or_category}</span>
+                        <StatusBadge value={img.extraction_status} />
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between">
-                      <span className="text-[10px] text-slate-500">{img.role_or_category}</span>
-                      <StatusBadge value={img.extraction_status} />
+                  )
+                })}
+              </div>
+            )}
+            {lightboxItem && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Image preview: ${lightboxItem.name}`}
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+                onClick={() => setLightboxItem(null)}
+              >
+                <div
+                  className="max-w-3xl w-full rounded-2xl border border-[#D8E6DF] bg-white p-4 shadow-2xl space-y-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="truncate text-sm font-semibold text-[#07372F]">
+                        {lightboxItem.name}
+                      </span>
+                      {lightboxItem.status && <StatusBadge value={lightboxItem.status} />}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setLightboxItem(null)}
+                      aria-label="Close image preview"
+                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <X className="size-4" />
+                    </button>
                   </div>
-                ))}
+                  <img
+                    src={lightboxItem.url}
+                    alt={lightboxItem.name}
+                    className="max-h-[70vh] w-full rounded-xl bg-slate-950 object-contain"
+                  />
+                </div>
               </div>
             )}
           </Card>
 
           <Card
+            hud
             title="Product Specification Documents"
             subtitle="Upload PDFs, Word docs, TXT specs, or CSV/Excel product sheets"
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Document category"
-                value={docCategory}
-                onChange={(e) => setDocCategory(e.target.value)}
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Document category"
+                  value={docCategory}
+                  onChange={(e) => setDocCategory(e.target.value)}
+                  className="input-control flex-1 px-2.5 py-1.5 text-xs"
+                >
+                  {DOC_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#B7DFCE] bg-[#E8F5EF] px-3 py-1.5 text-xs font-semibold text-[#064B3C] transition hover:bg-[#d8efe4]">
+                  <Upload className="size-3.5" />
+                  Upload Documents
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.txt,.csv,.xlsx,.pptx"
+                    multiple
+                    onChange={handleDocPick}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              <div
+                data-testid="document-dropzone"
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragOverDocs(true)
+                }}
+                onDragLeave={() => setDragOverDocs(false)}
+                onDrop={async (e) => {
+                  e.preventDefault()
+                  setDragOverDocs(false)
+                  await processSelectedDocs(e.dataTransfer?.files)
+                }}
+                className={`rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-all ${
+                  dragOverDocs
+                    ? 'border-[#087A5B] bg-[#E8F5EF]/80 scale-[1.01]'
+                    : 'border-[#D8E6DF] bg-[#F5FAF7]/65 hover:border-[#087A5B]/50'
+                }`}
               >
-                {DOC_CATEGORIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#B7DFCE] bg-[#E8F5EF] px-3 py-1.5 text-xs font-semibold text-[#064B3C] hover:bg-[#d8efe4]">
-                <Upload className="size-3.5" />
-                Upload Documents
-                <input
-                  type="file"
-                  accept=".pdf,.docx,.txt,.csv,.xlsx"
-                  multiple
-                  onChange={handleDocPick}
-                  className="sr-only"
-                />
-              </label>
+                <FileText className="mx-auto mb-1.5 size-5 text-[#087A5B]" aria-hidden="true" />
+                <p className="font-medium text-[#07372F]">
+                  Drag &amp; drop product catalogs, datasheets, or BOM spreadsheets
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#64756D]">
+                  Accepted: PDF, DOCX, XLSX, CSV, TXT (up to 10 MB per file)
+                </p>
+              </div>
             </div>
 
-            {uploadingAssets && <p className="mt-2 text-xs text-[#087A5B]">Uploading files…</p>}
+            {uploadingAssets && (
+              <div className="mt-3 space-y-1">
+                <p className="text-xs font-medium text-[#087A5B]">Uploading &amp; processing files…</p>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8F5EF]">
+                  <div className="h-full w-2/3 rounded-full bg-[#087A5B] shimmer-skeleton" />
+                </div>
+              </div>
+            )}
 
             {(queuedDocs.length > 0 || savedDocs.length > 0) && (
               <ul className="mt-3 space-y-2 text-xs">

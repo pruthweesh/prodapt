@@ -17,10 +17,16 @@ import {
   translateTechnicalLabel,
 } from '../../utils/formatters'
 import { AgentResultCard } from '../agents/AgentResultCard'
+import {
+  FinancialEconomicsChart,
+  MarketComparisonBarChart,
+  OpportunityPortfolioChart,
+} from '../charts/MarketAnalyticsCharts'
 import { Card } from '../common/Card'
 import { InfoPopover, METRIC_INFO_COPY } from '../common/InfoPopover'
 import { StatusBadge } from '../common/StatusBadge'
 import { GeoIntelligenceMap } from '../map/GeoIntelligenceMap'
+import { GlobalMarketAtlas } from '../map/GlobalMarketAtlas'
 import { LocationMap } from '../map/LocationMap'
 
 function SectionTitleWithInfo({ title, infoKey }) {
@@ -254,6 +260,7 @@ export function StrategyResultsView({
               </p>
             ) : (
               <div className="space-y-5">
+                <MarketComparisonBarChart recommendations={recs} />
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                     <thead>
@@ -522,6 +529,9 @@ export function StrategyResultsView({
                 title="Ranked Multi-Opportunity Portfolio (17-Criteria Strategy B Evaluation)"
                 subtitle={`Evaluating continuing original, adapting original, co-creating a ${targetLocationName}-inspired collection, and complementary SKUs`}
               >
+                <div className="mb-4">
+                  <OpportunityPortfolioChart tracks={growthOut.strategy_b_opportunity_portfolio} />
+                </div>
                 <div className="grid gap-4 lg:grid-cols-2 text-xs">
                   {growthOut.strategy_b_opportunity_portfolio.map((opt) => (
                     <article
@@ -635,6 +645,7 @@ export function StrategyResultsView({
                     </div>
                   </div>
                 </div>
+                <FinancialEconomicsChart landedCost={growthOut.landed_cost_model} />
                 <p className="text-slate-600">{growthOut.landed_cost_model.interpretation_note}</p>
               </div>
             </Card>
@@ -1064,31 +1075,41 @@ export function StrategyResultsView({
       {/* Interactive Geographic Map Verification */}
       <Card
         title="Geographic Intelligence & Verified Coordinates"
-        subtitle="Markers plotted strictly from verified user pins or location evidence"
+        subtitle="3D Global Globe alongside detailed interactive coordinates plotted strictly from verified evidence"
       >
-        {import.meta.env.VITE_MAPBOX_ACCESS_TOKEN ? (
-          <GeoIntelligenceMap markers={mapMarkers} />
-        ) : mapMarkers.length === 0 ? (
-          <div
-            data-testid="map-no-coordinates"
-            className="flex h-64 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center"
-          >
-            <Compass className="size-7 text-slate-400" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-slate-900">
-              Verified Geographic Coordinates Unavailable
-            </h3>
-            <p className="max-w-md text-xs leading-relaxed text-slate-500">
-              No verified latitude/longitude coordinates were returned for this analysis. Prodapt
-              does not fabricate map coordinates or GIS metrics.
-            </p>
-          </div>
-        ) : (
-          <LocationMap
-            locations={osmLocations}
-            interactive={false}
-            testId="strategy-results-osm-map"
-          />
-        )}
+        <div className="space-y-4">
+          {mapMarkers.length > 0 && (
+            <GlobalMarketAtlas
+              markers={mapMarkers}
+              title="3D Global Market Overview"
+              subtitle="Rotate and click verified destination pins; detailed street/region map remains directly below."
+              heightClass="h-[260px]"
+            />
+          )}
+          {import.meta.env.VITE_MAPBOX_ACCESS_TOKEN ? (
+            <GeoIntelligenceMap markers={mapMarkers} />
+          ) : mapMarkers.length === 0 ? (
+            <div
+              data-testid="map-no-coordinates"
+              className="flex h-64 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center"
+            >
+              <Compass className="size-7 text-slate-400" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                Verified Geographic Coordinates Unavailable
+              </h3>
+              <p className="max-w-md text-xs leading-relaxed text-slate-500">
+                No verified latitude/longitude coordinates were returned for this analysis. Prodapt
+                does not fabricate map coordinates or GIS metrics.
+              </p>
+            </div>
+          ) : (
+            <LocationMap
+              locations={osmLocations}
+              interactive={false}
+              testId="strategy-results-osm-map"
+            />
+          )}
+        </div>
       </Card>
 
       {/* Expandable Technical Details (keeps novice view simple while preserving full transparency) */}

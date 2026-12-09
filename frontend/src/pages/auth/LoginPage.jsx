@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, LogIn } from 'lucide-react'
+import { Eye, EyeOff, LogIn, ShieldCheck } from 'lucide-react'
 import { extractErrorMessage } from '../../api/client'
 import { BrandLogo } from '../../components/common/BrandLogo'
 import { ErrorBanner } from '../../components/common/Card'
@@ -44,12 +44,19 @@ export function LoginPage() {
 
   return (
     <PublicLayout>
-      <div className="mx-auto max-w-md px-4 py-14 sm:px-6">
-        <div className="rounded-2xl border border-[#DCE8E1] bg-white p-8 shadow-sm">
-          <div className="mb-5">
+      <div className="mx-auto max-w-md px-4 py-14 sm:px-6 animate-fade-up">
+        <div className="glass-panel rounded-2xl p-8 shadow-lg">
+          <div className="mb-5 flex items-center justify-between">
             <BrandLogo size="md" asLink={false} />
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#B7DFCE] bg-[#E8F5EF] px-2.5 py-0.5 text-[10px] font-semibold text-[#064B3C]">
+              <ShieldCheck className="size-3 text-[#087A5B]" aria-hidden="true" />
+              Workspace Auth
+            </span>
           </div>
-          <h1 className="text-xl font-bold text-[#07372F]">Sign in to Prodapt</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[#07372F]">Sign in to Prodapt</h1>
+          <p className="mt-1 text-xs text-[#64756D]">
+            Access your private product profiles, 10-agent expansion pipelines, and playbooks.
+          </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <ErrorBanner message={error} />
@@ -66,7 +73,7 @@ export function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@company.com"
-                className="mt-1 w-full rounded-lg border border-[#cadbd2] bg-white px-3 py-2 text-sm text-[#172923] focus:border-[#087A5B] focus:outline-none focus:ring-2 focus:ring-[#087A5B]/20"
+                className="input-control mt-1 w-full px-3 py-2 text-sm"
               />
             </div>
 
@@ -87,7 +94,7 @@ export function LoginPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-[#cadbd2] bg-white px-3 py-2 pr-10 text-sm text-[#172923] focus:border-[#087A5B] focus:outline-none focus:ring-2 focus:ring-[#087A5B]/20"
+                  className="input-control w-full px-3 py-2 pr-10 text-sm"
                 />
                 <button
                   type="button"
@@ -103,7 +110,7 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#087A5B] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#06634A] focus:outline-none focus:ring-2 focus:ring-[#087A5B]/40 disabled:opacity-60"
+              className="btn-primary flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm disabled:opacity-60"
             >
               <LogIn className="size-4" aria-hidden="true" />
               {submitting ? 'Signing in…' : 'Sign In'}

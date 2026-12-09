@@ -3,6 +3,7 @@ import { Bot } from 'lucide-react'
 import { extractErrorMessage } from '../api/client'
 import { getPipelineResults } from '../api/endpoints'
 import { AgentResultCard } from '../components/agents/AgentResultCard'
+import { AgentWorkflowVisualizer } from '../components/agents/AgentWorkflowVisualizer'
 import { Card, EmptyState, ErrorBanner, LoadingState } from '../components/common/Card'
 import { AnalysisRunSelect } from '../components/common/AnalysisRunSelect'
 import { StatusBadge } from '../components/common/StatusBadge'
@@ -77,28 +78,38 @@ export function AgentsExplorerPage() {
           description="View individual findings, confidence ratings, warnings, and supporting citations for each stage."
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {PIPELINE_AGENTS.map((agent) => {
-            const record = outputsByAgent[agent.id]
-            if (record) {
-              return <AgentResultCard key={agent.id} record={record} />
-            }
-            return (
-              <article
-                key={agent.id}
-                className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-800">{agent.label}</h3>
-                  <StatusBadge value="PENDING" />
-                </div>
-                <p className="mt-1 text-xs text-slate-500">{agent.description}</p>
-                <p className="mt-3 text-xs text-slate-400">
-                  No persisted output available for this job yet.
-                </p>
-              </article>
-            )
-          })}
+        <div className="space-y-6">
+          <AgentWorkflowVisualizer
+            agentStatuses={Object.fromEntries(
+              PIPELINE_AGENTS.map((agent) => [
+                agent.id,
+                outputsByAgent[agent.id]?.status || 'PENDING',
+              ]),
+            )}
+          />
+          <div className="grid gap-4 lg:grid-cols-2">
+            {PIPELINE_AGENTS.map((agent) => {
+              const record = outputsByAgent[agent.id]
+              if (record) {
+                return <AgentResultCard key={agent.id} record={record} />
+              }
+              return (
+                <article
+                  key={agent.id}
+                  className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-800">{agent.label}</h3>
+                    <StatusBadge value="PENDING" />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">{agent.description}</p>
+                  <p className="mt-3 text-xs text-slate-400">
+                    No persisted output available for this job yet.
+                  </p>
+                </article>
+              )
+            })}
+          </div>
         </div>
       )}
     </div>

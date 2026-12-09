@@ -9,6 +9,7 @@ import {
   startPipeline,
 } from '../api/endpoints'
 import { AgentResultCard } from '../components/agents/AgentResultCard'
+import { AgentWorkflowVisualizer } from '../components/agents/AgentWorkflowVisualizer'
 import { Card, EmptyState, ErrorBanner, LoadingState } from '../components/common/Card'
 import { AnalysisRunSelect } from '../components/common/AnalysisRunSelect'
 import { StatusBadge } from '../components/common/StatusBadge'
@@ -342,6 +343,22 @@ export function PipelinePage() {
             {statusData.error_message && (
               <ErrorBanner message={statusData.error_message} />
             )}
+
+            {/* 10-Agent Topological Flow */}
+            <AgentWorkflowVisualizer
+              agentStatuses={Object.fromEntries(
+                PIPELINE_AGENTS.map((agent) => {
+                  const summaryEntry = statusData.agent_summary?.[agent.id]
+                  let st = summaryEntry?.status || 'PENDING'
+                  if (failedAgents.has(agent.id)) st = 'FAILED'
+                  else if (completedAgents.has(agent.id)) st = 'COMPLETED'
+                  else if (skippedAgents.has(agent.id)) st = 'SKIPPED'
+                  else if (currentStage === agent.id && statusData.status === 'RUNNING') st = 'RUNNING'
+                  return [agent.id, st]
+                }),
+              )}
+              currentStage={currentStage}
+            />
 
             {/* 10-Agent Progress & Scoped Rerun Selector */}
             <div>

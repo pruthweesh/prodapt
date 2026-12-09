@@ -21,6 +21,7 @@ import {
 import { Card, EmptyState, ErrorBanner, LoadingState } from '../components/common/Card'
 import { AnalysisRunSelect } from '../components/common/AnalysisRunSelect'
 import { StatusBadge } from '../components/common/StatusBadge'
+import { SpringInteractive } from '../components/motion/MotionPrimitives'
 import { useWorkspace } from '../context/WorkspaceContext'
 import { formatScore, formatTimestamp } from '../utils/formatters'
 
@@ -172,29 +173,34 @@ export function PlaybookPage() {
     <div className="space-y-6">
       {/* Selector & Controls */}
       <Card
+        hud
         title="Expansion Playbook & PDF Export"
         subtitle="Synthesizes your product profile, market evidence, and action plan into a shareable 17-section report"
         action={
           playbook && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleRegenerate}
-                disabled={generating}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                {generating ? 'Regenerating…' : 'Regenerate'}
-              </button>
-              <button
-                type="button"
-                onClick={handleExportPdf}
-                disabled={exportingPdf}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#087A5B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#06634A] disabled:opacity-60"
-              >
-                <Download className="size-3.5" aria-hidden="true" />
-                {exportingPdf ? 'Exporting PDF…' : 'Export & Download PDF'}
-              </button>
+              <SpringInteractive>
+                <button
+                  type="button"
+                  onClick={handleRegenerate}
+                  disabled={generating}
+                  className="btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-60"
+                >
+                  <RefreshCw className={`size-3.5 ${generating ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {generating ? 'Regenerating…' : 'Regenerate'}
+                </button>
+              </SpringInteractive>
+              <SpringInteractive>
+                <button
+                  type="button"
+                  onClick={handleExportPdf}
+                  disabled={exportingPdf}
+                  className="btn-primary hud-sheen inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-60"
+                >
+                  <Download className={`size-3.5 ${exportingPdf ? 'animate-bounce' : ''}`} aria-hidden="true" />
+                  {exportingPdf ? 'Exporting PDF…' : 'Export & Download PDF'}
+                </button>
+              </SpringInteractive>
             </div>
           )
         }
@@ -265,7 +271,7 @@ export function PlaybookPage() {
       ) : loading ? (
         <LoadingState label="Loading pipeline status and playbook…" />
       ) : !playbook ? (
-        <Card title="Playbook Generation" subtitle={`Pipeline Status: ${jobStatus?.status || 'UNKNOWN'}`}>
+        <Card hud title="Playbook Generation" subtitle={`Pipeline Status: ${jobStatus?.status || 'UNKNOWN'}`}>
           {pipelineInProgressOrCancelled && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               <div className="flex items-center gap-2 font-semibold">
@@ -407,9 +413,10 @@ export function PlaybookPage() {
           {/* Section Navigation + Content */}
           <div className="grid min-w-0 gap-6 lg:grid-cols-12">
             {/* Section Sidebar */}
-            <div className="min-w-0 space-y-3 lg:col-span-4">
+            <div className="min-w-0 space-y-3 lg:col-span-4 lg:sticky lg:top-24 lg:self-start">
               <Card
-                title="Report Sections (17)"
+                title={`Report Sections (${sections.length})`}
+                subtitle="Jump to any section or switch to continuous view"
                 action={
                   <button
                     type="button"
@@ -420,7 +427,7 @@ export function PlaybookPage() {
                   </button>
                 }
               >
-                <nav aria-label="Playbook sections" className="space-y-1">
+                <nav aria-label="Playbook sections" className="max-h-[65vh] overflow-y-auto space-y-1 pr-1">
                   {sections.map((sec) => {
                     const isActive = !viewAllSections && sec.section_key === activeSectionKey
                     return (

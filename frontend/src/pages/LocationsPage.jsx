@@ -9,7 +9,9 @@ import {
 import { Card, EmptyState, ErrorBanner, LoadingState } from '../components/common/Card'
 import { AnalysisRunSelect } from '../components/common/AnalysisRunSelect'
 import { StatusBadge } from '../components/common/StatusBadge'
+import { MarketComparisonBarChart } from '../components/charts/MarketAnalyticsCharts'
 import { GeoIntelligenceMap } from '../components/map/GeoIntelligenceMap'
+import { GlobalMarketAtlas } from '../components/map/GlobalMarketAtlas'
 import { APPROVED_MVP_STATES } from '../constants/agents'
 import { useWorkspace } from '../context/WorkspaceContext'
 import { extractVerifiedMapMarkers, formatScore } from '../utils/formatters'
@@ -216,10 +218,26 @@ export function LocationsPage() {
       {/* Geographic Map Visualization */}
       <Card
         title="Geographic Map Visualization"
-        subtitle="Displays verified coordinates returned for target regions"
+        subtitle="3D Global Atlas alongside detailed verified coordinates for target regions"
       >
-        <GeoIntelligenceMap markers={mapMarkers} loading={loadingJobResults || runningDirect} />
+        <div className="space-y-4">
+          <GlobalMarketAtlas
+            markers={mapMarkers}
+            selectedId={mapMarkers[selectedLocationIndex]?.id || null}
+            onSelectMarker={(m) => {
+              const idx = recommendations.findIndex((r) => r.location === m.title)
+              if (idx >= 0) setSelectedLocationIndex(idx)
+            }}
+            title="Global Location Explorer"
+            heightClass="h-[260px]"
+          />
+          <GeoIntelligenceMap markers={mapMarkers} loading={loadingJobResults || runningDirect} />
+        </div>
       </Card>
+
+      {recommendations.length > 0 && (
+        <MarketComparisonBarChart recommendations={recommendations} />
+      )}
 
       {/* Location Recommendations */}
       <Card
