@@ -19,4 +19,9 @@ uploads/
 
 # LLM & local vision caches (LLM_CACHE=1 / LOCAL_VISION_CACHE_ENABLED=1)
 .llm_cache/
-backend/storage/vision_cache/
+backend/storage/
+frontend/vitest_result.txt
+frontend/build_result.txt
+frontend/lint_result.txt
+backend/pytest_*.txt
+backend/migration_test_result.txt
