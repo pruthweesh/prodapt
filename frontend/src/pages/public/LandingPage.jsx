@@ -214,7 +214,7 @@ export function LandingPage() {
 
         {/* Interactive Global Market Intelligence Preview */}
         <CinematicReveal delay={0.05} className="mt-12 grid gap-6 lg:grid-cols-12 items-center">
-          <div className="lg:col-span-5 space-y-4">
+          <div className="min-w-0 lg:col-span-5 space-y-4">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B7DFCE] bg-[#E8F5EF] px-3 py-1 text-xs font-semibold text-[#064B3C]">
               <Globe2 className="size-3.5 text-[#087A5B]" aria-hidden="true" />
               Interactive Global Intelligence
@@ -236,7 +236,7 @@ export function LandingPage() {
               </div>
             </div>
           </div>
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             <GlobalMarketAtlas
               title="Worldwide Expansion Engine Preview"
               subtitle="Rotatable 3D globe (with 2D atlas fallback) ready to plot verified run coordinates."

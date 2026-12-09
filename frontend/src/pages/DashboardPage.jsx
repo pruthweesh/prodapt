@@ -235,7 +235,7 @@ export function DashboardPage() {
 
       {/* Dual Strategy Spotlight + Global Intelligence Globe */}
       <CinematicReveal delay={0.04} className="grid gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-5">
+        <div className="min-w-0 space-y-4 lg:col-span-5">
           <div
             style={strategyATilt.style}
             onMouseMove={strategyATilt.onMouseMove}
@@ -326,7 +326,7 @@ export function DashboardPage() {
           </div>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <GlobalMarketAtlas
             markers={workspaceMarkers}
             selectedId={selectedAtlasId}

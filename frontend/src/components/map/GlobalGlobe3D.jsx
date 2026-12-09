@@ -158,7 +158,10 @@ export default function GlobalGlobe3D({
     const width = container.clientWidth || 640
     const height = container.clientHeight || 360
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.setSize(width, height)
+    renderer.setSize(width, height, false)
+    renderer.domElement.style.width = '100%'
+    renderer.domElement.style.height = '100%'
+    renderer.domElement.style.display = 'block'
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
@@ -408,6 +411,7 @@ export default function GlobalGlobe3D({
     window.addEventListener('pointerup', onPointerUp)
 
     let ro = null
+    let resizeRaf = null
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver((entries) => {
         const entry = entries[0]
@@ -415,9 +419,13 @@ export default function GlobalGlobe3D({
         const w = entry.contentRect.width
         const h = entry.contentRect.height
         if (w > 0 && h > 0) {
-          camera.aspect = w / h
-          camera.updateProjectionMatrix()
-          renderer.setSize(w, h)
+          if (resizeRaf !== null) window.cancelAnimationFrame(resizeRaf)
+          resizeRaf = window.requestAnimationFrame(() => {
+            resizeRaf = null
+            camera.aspect = w / h
+            camera.updateProjectionMatrix()
+            renderer.setSize(w, h, false)
+          })
         }
       })
       ro.observe(container)
@@ -455,6 +463,7 @@ export default function GlobalGlobe3D({
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId)
+      if (resizeRaf !== null) window.cancelAnimationFrame(resizeRaf)
       ro?.disconnect()
       domEl.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('pointermove', onPointerMove)

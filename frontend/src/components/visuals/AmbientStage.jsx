@@ -64,7 +64,11 @@ export function AmbientStage() {
   }
 
   return (
-    <div data-testid="ambient-stage-backdrop" aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
+    <div
+      data-testid="ambient-stage-backdrop"
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 h-screen w-screen overflow-hidden"
+    >
       <StageErrorBoundary>
         <Suspense fallback={null}>
           <LazyImmersiveStage3D isDark={isDark} />

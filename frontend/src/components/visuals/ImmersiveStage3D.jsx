@@ -24,7 +24,10 @@ export default function ImmersiveStage3D({ isDark = false }) {
     const width = window.innerWidth || 1280
     const height = window.innerHeight || 720
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
-    renderer.setSize(width, height)
+    renderer.setSize(width, height, false)
+    renderer.domElement.style.width = '100%'
+    renderer.domElement.style.height = '100%'
+    renderer.domElement.style.display = 'block'
     host.innerHTML = ''
     host.appendChild(renderer.domElement)
 
@@ -62,10 +65,10 @@ export default function ImmersiveStage3D({ isDark = false }) {
     particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     particleGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     const particleMat = new THREE.PointsMaterial({
-      size: isDark ? 0.11 : 0.095,
+      size: isDark ? 0.13 : 0.14,
       vertexColors: true,
       transparent: true,
-      opacity: isDark ? 0.65 : 0.42,
+      opacity: isDark ? 0.65 : 0.55,
       depthWrite: false,
     })
     const particles = new THREE.Points(particleGeo, particleMat)
@@ -78,18 +81,18 @@ export default function ImmersiveStage3D({ isDark = false }) {
       color: isDark ? 0x00a878 : 0x087a5b,
       wireframe: true,
       transparent: true,
-      opacity: isDark ? 0.1 : 0.065,
+      opacity: isDark ? 0.12 : 0.095,
     })
     const ico = new THREE.Mesh(icoGeo, icoMat)
     ico.position.set(5.5, 1.2, -5)
     scene.add(ico)
     disposables.push(icoGeo, icoMat)
 
-    const torusGeo = new THREE.TorusGeometry(6.2, 0.015, 8, 84)
+    const torusGeo = new THREE.TorusGeometry(6.2, 0.018, 8, 84)
     const torusMat = new THREE.MeshBasicMaterial({
       color: isDark ? 0x34d399 : 0x0b8068,
       transparent: true,
-      opacity: isDark ? 0.16 : 0.1,
+      opacity: isDark ? 0.18 : 0.15,
     })
     const torus = new THREE.Mesh(torusGeo, torusMat)
     torus.position.set(-4.5, -1.5, -6)
@@ -117,7 +120,7 @@ export default function ImmersiveStage3D({ isDark = false }) {
       const h = window.innerHeight || 720
       camera.aspect = w / h
       camera.updateProjectionMatrix()
-      renderer.setSize(w, h)
+      renderer.setSize(w, h, false)
     }
 
     window.addEventListener('pointermove', onMouseMove, { passive: true })
@@ -164,7 +167,7 @@ export default function ImmersiveStage3D({ isDark = false }) {
     <div
       ref={hostRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none h-full w-full overflow-hidden"
     />
   )
 }
