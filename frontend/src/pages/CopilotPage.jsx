@@ -441,6 +441,7 @@ export function CopilotPage() {
         )
       }
 
+      let streamEventError = null
       try {
         await streamCopilotMessage(convId, turnPayload, {
           signal: controller.signal,
@@ -463,17 +464,30 @@ export function CopilotPage() {
             flushDeltaBuffer()
             finishedTurn = turn
           },
+          onError: (ev) => {
+            streamEventError = new Error(ev?.detail || ev?.message || 'Copilot stream interrupted.')
+          },
         })
+        if (streamEventError) {
+          throw streamEventError
+        }
       } catch (streamErr) {
         if (rafId !== null && typeof cancelAnimationFrame === 'function') {
           cancelAnimationFrame(rafId)
         }
+        const hadDelta = Boolean(bufferedDelta)
         bufferedDelta = ''
         if (streamErr?.name === 'AbortError' || controller.signal.aborted) {
           return
         }
-        // Fallback seamlessly to synchronous endpoint if streaming route is unavailable
-        if (streamErr?.code === 'STREAM_NOT_FOUND' || streamErr?.status === 405) {
+        const st = streamErr?.status
+        const isProxyOrRouteFallback =
+          streamErr?.code === 'STREAM_NOT_FOUND' ||
+          st === 405 ||
+          st === 502 ||
+          st === 504
+        // Fallback seamlessly to synchronous endpoint if streaming route/proxy is unavailable before tokens start
+        if (isProxyOrRouteFallback && !hadDelta && !streamEventError) {
           finishedTurn = await sendCopilotMessage(convId, turnPayload)
         } else {
           throw streamErr

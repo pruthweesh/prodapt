@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { normalizeAxiosError, extractErrorMessage, ApiError } from '../api/client'
+import { normalizeAxiosError, extractErrorMessage, ApiError, resolveApiBaseUrl } from '../api/client'
 
 // Helper to build a fake axios error shape
 function makeAxiosError({ status, data, code } = {}) {
@@ -101,5 +101,26 @@ describe('extractErrorMessage', () => {
 
   it('returns fallback for unknown error', () => {
     expect(extractErrorMessage({})).toBe('An unexpected error occurred.')
+  })
+})
+
+describe('resolveApiBaseUrl', () => {
+  it('forces same-origin on vercel.app when configured URL points cross-site to onrender.com', () => {
+    const url = resolveApiBaseUrl(
+      'https://prodapt.onrender.com/',
+      { hostname: 'prodapt-one.vercel.app', origin: 'https://prodapt-one.vercel.app' },
+      false,
+    )
+    expect(url).toBe('https://prodapt-one.vercel.app')
+  })
+
+  it('defaults to window.location.origin on non-localhost hosts when env is blank', () => {
+    const url = resolveApiBaseUrl('', { hostname: 'app.example.com', origin: 'https://app.example.com' }, false)
+    expect(url).toBe('https://app.example.com')
+  })
+
+  it('preserves localhost backend default during local development', () => {
+    const url = resolveApiBaseUrl('', { hostname: 'localhost', origin: 'http://localhost:5173' }, false)
+    expect(url).toBe('http://localhost:8000')
   })
 })

@@ -1,10 +1,30 @@
 import axios from 'axios'
 
-export const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL ||
-  import.meta.env.VITE_API_URL ||
-  'http://localhost:8000'
-).replace(/\/+$/, '')
+export function resolveApiBaseUrl(
+  configuredUrl = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '',
+  locationObj = typeof window !== 'undefined' ? window.location : null,
+  forceDirect = import.meta.env.VITE_DIRECT_API === 'true',
+) {
+  const cleaned = String(configuredUrl || '').trim().replace(/\/+$/, '')
+  const host = String(locationObj?.hostname || '').toLowerCase()
+  const origin = String(locationObj?.origin || '').replace(/\/+$/, '')
+  const isLocalHost = !host || host === 'localhost' || host === '127.0.0.1'
+
+  if (!isLocalHost && origin) {
+    // On Vercel (using vercel.json /api/* rewrites), cross-origin *.onrender.com breaks SameSite=Lax cookies & CSRF checks
+    if (host.endsWith('.vercel.app') && !forceDirect) {
+      if (!cleaned || /^https?:\/\/[^/]+\.onrender\.com$/i.test(cleaned)) {
+        return origin
+      }
+    }
+    if (!cleaned) {
+      return origin
+    }
+  }
+  return (cleaned || 'http://localhost:8000').replace(/\/+$/, '')
+}
+
+export const API_BASE_URL = resolveApiBaseUrl()
 
 export class ApiError extends Error {
   constructor({ message, status = 0, code = 'UNKNOWN_ERROR', details = null }) {
@@ -141,6 +161,9 @@ apiClient.interceptors.response.use(
         await refreshAuthCookies()
         return apiClient.request(originalRequest)
       } catch {
+        if (typeof window !== 'undefined' && !requestUrl.includes('/api/auth/me')) {
+          window.dispatchEvent(new CustomEvent('prodapt:auth-expired'))
+        }
         return Promise.reject(normalizeAxiosError(error))
       }
     }

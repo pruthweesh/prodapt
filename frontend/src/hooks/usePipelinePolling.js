@@ -18,6 +18,7 @@ export function usePipelinePolling(jobId, { intervalMs = 3000, onStatusUpdate = 
   const mountedRef = useRef(true)
   const inFlightRef = useRef(false)
   const timerRef = useRef(null)
+  const lastErrorObjRef = useRef(null)
   const onStatusUpdateRef = useRef(onStatusUpdate)
 
   useEffect(() => {
@@ -51,9 +52,11 @@ export function usePipelinePolling(jobId, { intervalMs = 3000, onStatusUpdate = 
       if (!mountedRef.current) return null
       setResultsData(nextResults)
       setLoading(false)
+      lastErrorObjRef.current = null
       return nextStatus
     } catch (err) {
       if (!mountedRef.current) return null
+      lastErrorObjRef.current = err
       setError(extractErrorMessage(err))
       setLoading(false)
       return null
@@ -72,14 +75,26 @@ export function usePipelinePolling(jobId, { intervalMs = 3000, onStatusUpdate = 
     }
 
     let cancelled = false
+    let transientErrors = 0
     setLoading(true)
 
     const tick = async () => {
       if (cancelled) return
       const latest = await fetchOnce()
       if (cancelled || !mountedRef.current) return
-      if (latest && !TERMINAL_JOB_STATUSES.has(latest.status)) {
-        timerRef.current = window.setTimeout(tick, intervalMs)
+      if (latest) {
+        transientErrors = 0
+        if (!TERMINAL_JOB_STATUSES.has(latest.status)) {
+          timerRef.current = window.setTimeout(tick, intervalMs)
+        }
+        return
+      }
+      const errObj = lastErrorObjRef.current
+      const st = errObj?.status
+      const isNonRetryable = st === 401 || st === 403 || st === 404 || st === 422
+      if (!isNonRetryable && transientErrors < 3) {
+        transientErrors += 1
+        timerRef.current = window.setTimeout(tick, Math.min(10000, intervalMs * 2))
       }
     }
 

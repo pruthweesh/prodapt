@@ -51,6 +51,17 @@ export function AuthProvider({ children }) {
     refreshProfile()
   }, [refreshProfile])
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const handleExpired = () => {
+      setUser(null)
+      setSettings(null)
+      applyThemePreference(null)
+    }
+    window.addEventListener('prodapt:auth-expired', handleExpired)
+    return () => window.removeEventListener('prodapt:auth-expired', handleExpired)
+  }, [])
+
   const login = useCallback(async (credentials) => {
     const data = await loginUser(credentials)
     setUser(data.user)
